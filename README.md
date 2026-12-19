@@ -1,4 +1,4 @@
-# Leonida Account v0.1.0-beta (test build)
+# Leonida Account v0.2.0-beta (test build)
 
 **A personal bank account for Jason and Lucia, at the bank teller's counter.**
 
@@ -10,10 +10,12 @@ The game limits how much money you can hold: $20,000 in your pocket, and a BuckM
 
 - **Separate accounts for Jason and Lucia,** stored in your story save. They go wherever your save goes.
 - **Teller-only banking.** Walk up to any bank teller and press the game's own **[F] BANK ACCOUNT** prompt. No phone apps and no menus anywhere else.
-- **Four actions:** deposit cash, withdraw cash, move money from BuckMe, move money to BuckMe.
+- **Five actions:** deposit cash, withdraw cash, move money from BuckMe, move money to BuckMe, and send money between Jason and Lucia.
+- **BuckMe limit per save:** pick your story limit at the teller under **BUCKME LIMIT** ($15,000 / $100,000 / $500,000 / $2,000,000, chapters 1 to 4), or leave it on automatic.
 - **Respects the game's limits.** It never puts more than $20,000 in your pocket, and never pushes BuckMe over your story limit (going over the limit stops ATMs from paying out).
 - **Game-style UI.** It uses the game's own list menu and world prompt. A panel under your money shows your balance and the result of each transaction.
-- **Safe transactions.** The game's balance is checked after every move. If the game takes or gives less than asked, only the real amount is booked.
+- **Safe transactions.** The game's balance is checked after every move. If the game takes or gives less than asked, only the real amount is booked. If writing to the save fails after money has moved, the mod keeps trying until it works, so no money is lost.
+- **Clear messages.** When something goes wrong, the panel says why (balance unreadable, game refused, save failed) and that nothing moved.
 - **Rules:** not available during missions, while wanted, or with a weapon drawn.
 - Works with **keyboard and controller.**
 
@@ -31,7 +33,7 @@ The game limits how much money you can hold: $20,000 in your pocket, and a BuckM
 
 1. Copy `scripts\leonida_account.luau` into your game's `scripts` folder.
 2. Copy `scripts\lib\leonida_list_menu.luau` into your game's `scripts\lib` folder.
-3. Start the game. Your `vise.log` should show `[leonida] Leonida Account 0.1.0-beta loaded`.
+3. Start the game. Your `vise.log` should show `[leonida] Leonida Account 0.2.0-beta loaded`.
 4. Walk up to a bank teller.
 
 To uninstall, delete the two files. Your balances stay in your save and come back if you install the mod again.
@@ -40,13 +42,15 @@ To uninstall, delete the two files. Your balances stay in your save and come bac
 
 Open `leonida_account.luau` in a text editor. The settings are at the top. Saving the file applies them in game.
 
-- `BUCKME_LIMIT`: your current story BuckMe limit, for example `100000`. **Set this to your limit** and raise it when the game raises yours. With `0` (the default) the mod learns the limit by itself, per save: it starts at $5,000 and goes up whenever the game puts BuckMe higher, for example when you deposit at an ATM.
+- `BUCKME_LIMIT`: leave it at `0` (the default) and pick your limit at the teller under **BUCKME LIMIT**. The story's limits are $15,000 (chapter 1), $100,000 (chapter 2), $500,000 (chapter 3) and $2,000,000 (chapter 4). If you don't pick one, the mod learns it per save: it starts at $15,000 and moves up a step whenever the game itself puts BuckMe over the current step, for example after an ATM deposit. A number here (for example `100000`) is used for every save instead, and hides BUCKME LIMIT.
 - `PROMPT_HEIGHT`: height of the [F] prompt on the teller.
 - `TELLER_RANGE`, `NOTICE_SECONDS`, `MENU_SWITCH_DELAY`, `USE_TEXT_KEYS`: see the notes next to each.
 
 ## Known limits
 
 - **ATMs are not supported,** only tellers.
+- **Don't pick a limit higher than your story's.** The mod would then fill BuckMe over the real limit and ATMs stop paying out until you bring it back down (FROM BUCKME).
+- **Trainers that set BuckMe** (for example a "BuckMe Amount" option) can make the automatic limit step up too far. Pick your limit under BUCKME LIMIT instead.
 - **The mod always leaves $1 in BuckMe.** The game deletes an empty BuckMe and VISE can't add to it again until you deposit at an ATM.
 - If BuckMe is full and the game is holding a payment for you, the money display may update late. The money itself is booked correctly.
 
@@ -59,6 +63,18 @@ Works alongside Vice Living, but doesn't need it.
 - No [F] prompt at a teller: press **CTRL + ALT + K** next to the teller and send the `[leonida] SCAN` lines from `vise.log`.
 - Menu rows look blank or wrong: set `USE_TEXT_KEYS = false`.
 - Menus look mixed up after switching: set `MENU_SWITCH_DELAY = 0.4`.
+
+## Changes
+
+### 0.2.0-beta
+- New: **SEND TO LUCIA / SEND TO JASON** moves money between the two accounts.
+- Fix: if a save failed after money had already moved (a short withdrawal, or a deposit whose refund didn't fully go back), money could be lost. Now the account keeps the right amount and the mod retries the save every second.
+- Better error messages instead of a plain "Transaction failed."
+- New: **BUCKME LIMIT** at the teller: pick your story limit for this save (chapters 1 to 4) or AUTOMATIC.
+- Automatic limit now follows the story's steps ($15,000 / $100,000 / $500,000 / $2,000,000) instead of the highest balance it saw. Saves that learned an in-between amount move up to the next step.
+- In the TO BUCKME and BUCKME LIMIT lists the panel shows the limit in use and where it comes from. Long messages wrap onto more lines instead of being cut off.
+- When a payment lands late (cash into an empty pocket), the balance is checked again 3 seconds later and the result goes to `vise.log`.
+- Your accounts from 0.1.0 (and the older "Banka Modu") carry over unchanged.
 
 ## Credits & license
 

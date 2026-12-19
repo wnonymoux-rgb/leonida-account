@@ -1,5 +1,5 @@
 --!strict
--- Leonida Account v0.1.0-beta (test build) - banking at the bank teller's counter.
+-- Leonida Account v0.2.0-beta (test build) - banking at the bank teller's counter.
 -- Jason and Lucia each have their own account; balances live inside the story save.
 -- Walk up to a bank teller and the game's own prompt shows: [F] BANK ACCOUNT.
 -- Pressing it opens the game's list menu; a panel under your money (top right) shows
@@ -11,13 +11,17 @@
 -- Troubleshooting: CTRL + ALT + K writes the people nearby to vise.log.
 
 ------------------------------------------------------------------ settings
--- Your BuckMe limit in the story. Set it to your current limit (for example 100000) and
--- raise it when the game raises yours. The mod never puts BuckMe over this limit: with
--- BuckMe over its limit the game's ATMs stop paying out cash.
--- 0 = learn it automatically, per save: starts at BUCKME_START and goes up whenever the
--- game itself puts BuckMe higher (for example when you deposit at an ATM).
+-- Your BuckMe limit in the story. The mod never puts BuckMe over this limit: with BuckMe
+-- over its limit the game's ATMs stop paying out cash. The story's limits are
+-- $15,000 (chapter 1), $100,000 (chapter 2), $500,000 (chapter 3), $2,000,000 (chapter 4).
+-- 0 (best) = per save: the limit picked at the teller under BUCKME LIMIT, or if none was
+-- picked, learned automatically: it starts at $15,000 and moves up a step whenever the
+-- game itself puts BuckMe over the current step (for example after an ATM deposit).
+-- A number here (for example 100000) is used for every save and hides BUCKME LIMIT.
 local BUCKME_LIMIT = 0
-local BUCKME_START = 5000    -- automatic mode: safe start for a save with no limit yet
+-- The story's BuckMe limits, lowest first
+local BUCKME_TIERS = { 15000, 100000, 500000, 2000000 }
+local BUCKME_START = BUCKME_TIERS[1] -- automatic mode: start for a save with no limit yet
 local WALLET_CAP = 20000     -- the game's pocket cash limit
 local TELLER_RANGE = 2.6     -- metres to the teller (behind the counter)
 -- Height of the [F] prompt on the teller (metres). Negative moves it down.
@@ -86,40 +90,69 @@ local function balance(bucket: number): number?
     return nil
 end
 
+-- Late payments to check again: when VISE reports success but the balance hasn't changed
+-- yet, the balance is read again a few seconds later and anything odd goes to vise.log.
+local LATE_CHECK_SECONDS = 3
+local lateChecks: { { bucket: number, expect: number, delta: number, at: number } } = {}
+
+local function checkLatePayments()
+    if #lateChecks == 0 then return end
+    local now = vise.time.clock()
+    for i = #lateChecks, 1, -1 do
+        local c = lateChecks[i]
+        if now >= c.at then
+            table.remove(lateChecks, i)
+            local v = balance(c.bucket)
+            if v == nil then
+                vise.log(string.format("[leonida] late check: balance unreadable (bucket %08X, asked %d)", c.bucket, c.delta))
+            elseif (c.delta > 0 and v < c.expect) or (c.delta < 0 and v > c.expect) then
+                vise.log(string.format("[leonida] WARNING late check: payment of %d did not land (bucket %08X, expected %d, now %d). Please report this with vise.log.",
+                    c.delta, c.bucket, c.expect, v))
+            else
+                vise.log(string.format("[leonida] late check ok (bucket %08X, now %d)", c.bucket, v))
+            end
+        end
+    end
+end
+
 -- Books money in the game and returns how much really changed: the balance is read
 -- again afterwards. If it doesn't look changed yet but VISE reported success, VISE is
--- trusted (cash into an empty $0 pocket lands a moment later). Unreadable: 0 (nothing moved).
-local function book(bucket: number, delta: number): number
+-- trusted (cash into an empty $0 pocket lands a moment later) and the balance is checked
+-- again a few seconds later. Second result: why nothing moved ("unreadable" or "refused").
+local function book(bucket: number, delta: number): (number, string?)
     local before = balance(bucket)
     if before == nil then
         vise.log(string.format("[leonida] balance unreadable (bucket %08X)", bucket))
-        return 0
+        return 0, "unreadable"
     end
     local answer = call("VISE::_ADD_CASH", "u32,i64->i64", bucket, delta)
     local after = balance(bucket)
     if after == nil then
         vise.log(string.format("[leonida] balance unreadable after booking (bucket %08X, asked %d, answer %s)",
             bucket, delta, tostring(answer)))
-        return 0
+        return 0, "unreadable"
     end
     local moved = after - before
-    if moved == delta then return moved end
+    if moved == delta then return moved, nil end
     -- VISE reported success: trust it. Cash into an empty ($0) pocket goes through the
     -- game's own payment and lands a moment later, so the balance read now is still old.
     if answer == before + delta then
         vise.log(string.format("[leonida] balance not changed yet, trusting VISE's answer (bucket %08X, asked %d, answer %s)",
             bucket, delta, tostring(answer)))
-        return delta
+        table.insert(lateChecks, { bucket = bucket, expect = before + delta, delta = delta,
+            at = vise.time.clock() + LATE_CHECK_SECONDS })
+        return delta, nil
     end
     vise.log(string.format("[leonida] asked %d, really %d (bucket %08X, before %d, after %d, answer %s)",
         delta, moved, bucket, before, after, tostring(answer)))
-    return moved
+    return moved, if moved == 0 then "refused" else nil
 end
 
 ------------------------------------------------------------------ accounts (in the save)
 local accounts: { [string]: number } = {}
 local extra: { string } = {} -- save items this version doesn't know: written back unchanged
 local learnedLimit: number? = nil -- BuckMe limit learned for this save ("L=" in the save)
+local chosenLimit: number? = nil -- BuckMe limit picked at the teller for this save ("C=")
 local generation = -1
 local ready = false
 
@@ -127,6 +160,7 @@ local function encode(): string
     local parts = { "B2" }
     for who, amount in accounts do table.insert(parts, who .. "=" .. tostring(amount)) end
     if learnedLimit then table.insert(parts, "L=" .. tostring(learnedLimit)) end
+    if chosenLimit then table.insert(parts, "C=" .. tostring(chosenLimit)) end
     for _, item in extra do table.insert(parts, item) end
     return table.concat(parts, ";")
 end
@@ -135,39 +169,70 @@ local function decode(payload: string?)
     table.clear(accounts)
     table.clear(extra)
     learnedLimit = nil
+    chosenLimit = nil
     if payload == nil then return end
     local tag = payload:sub(1, 2)
     if tag ~= "B1" and tag ~= "B2" then return end
     for item in payload:gmatch("[^;]+") do
         local who, amount = item:match("^(0x%x+)=(%d+)$")
         local limit = item:match("^L=(%d+)$")
+        local chosen = item:match("^C=(%d+)$")
         if who then
             accounts[who] = tonumber(amount) or 0
         elseif limit then
             learnedLimit = tonumber(limit)
+        elseif chosen then
+            chosenLimit = tonumber(chosen)
         elseif item ~= "B1" and item ~= "B2" and item:sub(1, 1) ~= "@" then
             table.insert(extra, item) -- "@" items were old ATM data: dropped
         end
     end
 end
 
+-- true when the accounts in memory are newer than the save (a save failed after money had
+-- already moved in the game). The mod then tries to save again every second.
+local unsaved = false
+local nextSaveRetry = 0
+
 local function save(): boolean
-    return vise.gameui.save_set(SAVE_NAME, generation, encode()) == true
+    local ok = vise.gameui.save_set(SAVE_NAME, generation, encode()) == true
+    if ok then
+        if unsaved then vise.log("[leonida] accounts saved after an earlier failed save") end
+        unsaved = false
+    end
+    return ok
 end
 
--- The BuckMe limit in use: the setting if it is a number, else the one learned for this save.
+-- For when money has already moved in the game and the account must follow it: never
+-- undo the account, keep it in memory and keep trying to save it.
+local function saveOrRetry(why: string)
+    if save() then return end
+    unsaved = true
+    nextSaveRetry = vise.time.clock() + 1
+    vise.log("[leonida] save failed (" .. why .. "), will try again: " .. encode())
+end
+
+-- The BuckMe limit in use: the setting if it is a number, else the one picked at the
+-- teller for this save, else the one learned for this save.
 local function buckmeLimit(): number
     if BUCKME_LIMIT > 0 then return BUCKME_LIMIT end
-    return learnedLimit or BUCKME_START
+    return chosenLimit or learnedLimit or BUCKME_START
+end
+
+-- The story's limit step that holds this amount (the lowest step at or above it).
+local function tierFor(amount: number): number
+    for _, tier in BUCKME_TIERS do
+        if amount <= tier then return tier end
+    end
+    return amount
 end
 
 -- Automatic learning: the mod never puts BuckMe over the limit, so if BuckMe is over it,
--- the game did that, which means the game's limit is at least that much.
+-- the game did that, which means the game's limit is at least the next step. (A trainer
+-- that sets BuckMe can fool this: then pick the limit under BUCKME LIMIT.)
 local function learnLimit(bank: number?)
     if BUCKME_LIMIT > 0 or not ready or bank == nil then return end
-    local current = learnedLimit or BUCKME_START
-    if bank <= current and learnedLimit ~= nil then return end
-    local newLimit = math.max(current, bank)
+    local newLimit = tierFor(math.max(learnedLimit or BUCKME_START, bank))
     if newLimit == learnedLimit then return end
     local old = learnedLimit
     learnedLimit = newLimit
@@ -206,26 +271,44 @@ local function blocked(): string?
 end
 
 ------------------------------------------------------------------ transactions
--- Both return (error text, amount booked); on success the error is nil. The amount can be
+-- All return (error text, amount booked); on success the error is nil. The amount can be
 -- less than asked (pocket, limit or balance too small); the message shows the real amount.
+
+local MSG_UNREADABLE = "Couldn't read your balance. Nothing moved."
+local MSG_REFUSED = "The game didn't accept the transaction. Nothing moved."
+local MSG_SAVE = "Couldn't write to your save. Nothing moved."
+
+local function bookError(reason: string?): string
+    return if reason == "unreadable" then MSG_UNREADABLE else MSG_REFUSED
+end
 
 -- From the game into the account: take it from the game first, then write the save;
 -- if that fails, give the money back. BuckMe always keeps $1: the game deletes a BuckMe
 -- that reaches $0 and VISE can't add to it again (an ATM deposit brings it back).
 local function deposit(who: string, bucket: number, amount: number): (string?, number)
     local have = balance(bucket)
-    if have == nil then return "Transaction failed.", 0 end
+    if have == nil then return MSG_UNREADABLE, 0 end
     local usable = if bucket == BANK then have - 1 else have
     amount = math.min(amount, usable)
     if amount <= 0 then return (if bucket == WALLET then "You have no cash to deposit." else "Your BuckMe is empty."), 0 end
-    local taken = -book(bucket, -amount)
-    if taken <= 0 then return "Transaction failed.", 0 end
+    local moved, reason = book(bucket, -amount)
+    local taken = -moved
+    if taken <= 0 then return bookError(reason), 0 end
     local old = accounts[who] or 0
     accounts[who] = old + taken
     if not save() then
+        -- Give the money back. Whatever the game doesn't take back stays on the account,
+        -- so no money is ever lost.
+        local returned = math.clamp(book(bucket, taken), 0, taken)
+        if returned < taken then
+            accounts[who] = old + (taken - returned)
+            saveOrRetry("deposit refund short by " .. tostring(taken - returned))
+            vise.log(string.format("[leonida] deposit: save failed and only %s of %s went back; the rest stays on the account",
+                money(returned), money(taken)))
+            return nil, taken - returned
+        end
         accounts[who] = old
-        book(bucket, taken)
-        return "Transaction failed.", 0
+        return MSG_SAVE, 0
     end
     vise.log(string.format("[leonida] deposited %s, account %s", money(taken), money(accounts[who] or 0)))
     return nil, taken
@@ -242,33 +325,64 @@ local function withdraw(who: string, bucket: number, amount: number, room: numbe
     amount = math.min(amount, old, room)
     if amount <= 0 then
         return (if bucket == WALLET then "Your pocket is full (" .. money(WALLET_CAP) .. " max)."
-            elseif BUCKME_LIMIT > 0 then "BuckMe limit reached (" .. money(buckmeLimit()) .. ")."
-            else "BuckMe limit reached (" .. money(buckmeLimit()) .. "). Deposit at an ATM to raise it."), 0
+            else "BuckMe limit reached."), 0
     end
     accounts[who] = old - amount
     if not save() then
         accounts[who] = old
-        return "Transaction failed.", 0
+        return MSG_SAVE, 0
     end
-    local given = math.clamp(book(bucket, amount), 0, amount)
+    local moved, reason = book(bucket, amount)
+    local given = math.clamp(moved, 0, amount)
     if given < amount then
+        -- The part that didn't reach the game goes back on the account. This save must not
+        -- be lost (the save now holds the smaller balance), so it is retried until it works.
         accounts[who] = old - given
-        save()
-        if given == 0 then return "Transaction failed.", 0 end
+        saveOrRetry("withdraw short by " .. tostring(amount - given))
+        if given == 0 then return bookError(reason), 0 end
     end
     vise.log(string.format("[leonida] withdrew %s, account %s", money(given), money(accounts[who] or 0)))
     return nil, given
+end
+
+-- Between Jason's and Lucia's accounts: only the save changes, nothing in the game.
+local function transfer(from: string, to: string, amount: number): (string?, number)
+    local oldFrom, oldTo = accounts[from] or 0, accounts[to] or 0
+    if oldFrom <= 0 then return "Your account is empty.", 0 end
+    amount = math.min(amount, oldFrom)
+    accounts[from] = oldFrom - amount
+    accounts[to] = oldTo + amount
+    if not save() then
+        accounts[from], accounts[to] = oldFrom, oldTo
+        return MSG_SAVE, 0
+    end
+    vise.log(string.format("[leonida] sent %s to %s, account %s", money(amount), NAMES[to] or to, money(accounts[from] or 0)))
+    return nil, amount
 end
 
 ------------------------------------------------------------------ menu
 local ALL = -1
 local AMOUNTS_CASH = { 100, 500, 1000, 2500, 5000, 10000, 20000, ALL }
 local AMOUNTS_BUCKME = { 1000, 5000, 10000, 25000, 50000, 100000, 250000, 500000, ALL }
+local AMOUNTS_SEND = { 1000, 5000, 10000, 25000, 50000, 100000, 250000, 500000, ALL }
 
 type Action = {
     text: string, done: string, amounts: { number },
-    run: (who: string, amount: number) -> (string?, number),
+    run: (who: string, amount: number) -> (string?, number, ...string), -- 3rd: own message
+    rowLabel: ((amount: number) -> string)?, -- row text of an amount, if not money
+    -- Optional: a row text and message that depend on who is playing, and when to show it
+    showsLimit: boolean?, -- the panel shows the BuckMe limit in this list
+    label: ((who: string) -> string)?, doneFor: ((who: string) -> string)?, only: ((who: string) -> boolean)?,
 }
+
+-- The other main character (Jason <-> Lucia), or nil for anyone else.
+local function otherOf(who: string): string?
+    if NAMES[who] == nil then return nil end
+    for key in NAMES do
+        if key ~= who then return key end
+    end
+    return nil
+end
 
 local function walletRoom(): number
     return WALLET_CAP - (balance(WALLET) or WALLET_CAP)
@@ -291,13 +405,57 @@ local ACTIONS: { Action } = {
         return withdraw(who, WALLET, amountOf(a), walletRoom()) end },
     { text = "FROM BUCKME", done = "Moved %s from BuckMe.", amounts = AMOUNTS_BUCKME, run = function(who, a)
         return deposit(who, BANK, amountOf(a)) end },
-    { text = "TO BUCKME", done = "Moved %s to BuckMe.", amounts = AMOUNTS_BUCKME, run = function(who, a)
+    { text = "TO BUCKME", done = "Moved %s to BuckMe.", amounts = AMOUNTS_BUCKME, showsLimit = true, run = function(who, a)
         return withdraw(who, BANK, amountOf(a), buckmeRoom()) end },
+    { text = "SEND", done = "Sent %s.", amounts = AMOUNTS_SEND,
+        label = function(who) return "SEND TO " .. string.upper(NAMES[otherOf(who) or ""] or "?") end,
+        doneFor = function(who) return "Sent %s to " .. (NAMES[otherOf(who) or ""] or "?") .. "." end,
+        only = function(who) return otherOf(who) ~= nil end,
+        run = function(who, a)
+            local to = otherOf(who)
+            if to == nil then return "Not available for this character.", 0 end
+            return transfer(who, to, amountOf(a))
+        end },
 }
+
+-- BUCKME LIMIT: pick the story's limit for this save, or AUTOMATIC.
+local AUTO = -2
+local TIER_ROWS = { BUCKME_TIERS[1], BUCKME_TIERS[2], BUCKME_TIERS[3], BUCKME_TIERS[4], AUTO }
+local function pickLimit(limit: number): (string?, number, ...string)
+    local old = chosenLimit
+    chosenLimit = if limit == AUTO then nil else limit
+    if not save() then
+        chosenLimit = old
+        return MSG_SAVE, 0
+    end
+    vise.log("[leonida] BuckMe limit picked: " .. (if chosenLimit then money(chosenLimit) else "automatic"))
+    if chosenLimit == nil then
+        return nil, 0, "BuckMe limit: automatic (" .. money(buckmeLimit()) .. " now)."
+    end
+    return nil, 0, "BuckMe limit set to " .. money(chosenLimit) .. "."
+end
+table.insert(ACTIONS, {
+    text = "BUCKME LIMIT", done = "", amounts = TIER_ROWS, showsLimit = true,
+    rowLabel = function(a)
+        if a == AUTO then return "AUTOMATIC" end
+        return money(a) .. " - CHAPTER " .. tostring(table.find(BUCKME_TIERS, a) or "?")
+    end,
+    only = function(_who) return BUCKME_LIMIT <= 0 end,
+    run = function(_who, a) return pickLimit(a) end,
+})
+
+-- The actions shown to this character, in menu order.
+local function actionsFor(who: string): { Action }
+    local list = {}
+    for _, a in ACTIONS do
+        if a.only == nil or a.only(who) then table.insert(list, a) end
+    end
+    return list
+end
 
 -- The open menu. action == nil: main menu; otherwise an amount list.
 local menu: {
-    who: string, action: Action?, notice: string?, isError: boolean, noticeUntil: number, locked: boolean,
+    who: string, actions: { Action }, action: Action?, notice: string?, isError: boolean, noticeUntil: number, locked: boolean,
     pendingRow: number?, drawAt: number, -- switching: opens on this row at this time
 }? = nil
 
@@ -356,16 +514,44 @@ local function hidePanel()
     panel = nil
 end
 
+-- The panel cuts a line that is too wide ("..."), so longer texts go on more lines.
+local PANEL_LINE_CHARS = 30
+local function wrap(text: string): { string }
+    local out: { string }, line: string = {}, ""
+    for word in text:gmatch("%S+") do
+        if #line == 0 then
+            line = word
+        elseif #line + 1 + #word <= PANEL_LINE_CHARS then
+            line ..= " " .. word
+        else
+            table.insert(out, line)
+            line = word
+        end
+    end
+    if #line > 0 then table.insert(out, line) end
+    return out
+end
+
 local function refreshPanel()
     local m = menu
     if m == nil then return hidePanel() end
-    local lines = {}
-    if m.notice then
-        table.insert(lines, if m.isError then { m.notice, UI and UI.look.colors.pink } else m.notice)
-    end
     if UI == nil then
         if m.notice then pcall(vise.subtitle.show, m.notice, NOTICE_SECONDS * 1000) end
         return
+    end
+    local lines: { any } = {}
+    if m.notice then
+        for _, part in wrap(m.notice) do
+            table.insert(lines, if m.isError then { part, UI.look.colors.pink } else part)
+        end
+    end
+    -- In the TO BUCKME list: the BuckMe limit in use, so players see why it stops where
+    -- it does. In automatic mode also how the limit rises.
+    if m.action and m.action.showsLimit then
+        local how = if BUCKME_LIMIT > 0 then "set in the file"
+            elseif chosenLimit then "picked by you" else "automatic"
+        table.insert(lines, { "BuckMe limit: " .. money(buckmeLimit()), UI.look.colors.footer })
+        table.insert(lines, { "(" .. how .. ")", UI.look.colors.footer })
     end
     local name = NAMES[m.who]
     local fields = {
@@ -404,10 +590,13 @@ local function draw(highlight: number?)
     if m.locked then
         table.insert(rows, rowText("CLOSE"))
     elseif m.action == nil then
-        for _, a in ACTIONS do table.insert(rows, rowText(a.text)) end
+        for _, a in m.actions do table.insert(rows, rowText(if a.label then a.label(m.who) else a.text)) end
         table.insert(rows, rowText("CLOSE"))
     else
-        for _, a in m.action.amounts do table.insert(rows, rowText(if a == ALL then "ALL" else money(a))) end
+        local label = m.action.rowLabel
+        for _, a in m.action.amounts do
+            table.insert(rows, rowText(if label then label(a) elseif a == ALL then "ALL" else money(a)))
+        end
         stay = true
     end
     local ok, why = ListMenu.open(rows, { highlight = math.clamp(highlight or 1, 1, #rows), stay_open = stay })
@@ -424,7 +613,7 @@ local function startMenu()
     local why = blocked()
     -- When locked, the reason stays on the panel until the menu closes
     menu = {
-        who = who, action = nil, notice = why, isError = why ~= nil, noticeUntil = 0, locked = why ~= nil,
+        who = who, actions = actionsFor(who), action = nil, notice = why, isError = why ~= nil, noticeUntil = 0, locked = why ~= nil,
         pendingRow = nil, drawAt = 0,
     }
     refreshPanel()
@@ -467,26 +656,28 @@ local function menuTick()
     if event == nil or event == "blocked" then return end
     if m.locked then closeMenu() return end
     if m.action == nil then
-        if event == "back" or (event == "picked" and row == #ACTIONS + 1) then
+        if event == "back" or (event == "picked" and row == #m.actions + 1) then
             closeMenu()
-        elseif event == "picked" and row and ACTIONS[row] then
+        elseif event == "picked" and row and m.actions[row] then
             notify(nil)
-            switchTo(ACTIONS[row], 1)
+            switchTo(m.actions[row], 1)
         end
     else
         local action = m.action
         if event == "picked" and row and action.amounts[row] then
             -- The list stays open; the result shows on the panel, the balance on its right
             local why = blocked()
-            local moved = 0
-            if why == nil then why, moved = action.run(m.who, action.amounts[row]) end
+            local moved, message = 0, nil
+            if why == nil then why, moved, message = action.run(m.who, action.amounts[row]) end
             if why then
                 notify(why, true)
+            elseif message then
+                notify(message)
             else
-                notify(string.format(action.done, money(moved)))
+                notify(string.format(if action.doneFor then action.doneFor(m.who) else action.done, money(moved)))
             end
         else -- B / back: the list closed, go back to the main menu
-            local index = table.find(ACTIONS, action) or 1
+            local index = table.find(m.actions, action) or 1
             notify(nil)
             switchTo(nil, index)
         end
@@ -583,7 +774,7 @@ local function diagnose()
 end
 
 ------------------------------------------------------------------ main loop
-vise.log("[leonida] Leonida Account 0.1.0-beta loaded: BuckMe limit " .. (if BUCKME_LIMIT > 0 then money(BUCKME_LIMIT) else "automatic"))
+vise.log("[leonida] Leonida Account 0.2.0-beta loaded: BuckMe limit " .. (if BUCKME_LIMIT > 0 then money(BUCKME_LIMIT) else "automatic"))
 
 -- When the script reloads or is removed, don't leave the menu on screen
 if type(vise.on_unload) == "function" then
@@ -599,6 +790,8 @@ vise.on_tick(function(_dt: number)
         generation = gen
         ready = err ~= "not_read"
         decode(payload)
+        unsaved = false -- a newly loaded save replaces anything not saved yet
+        table.clear(lateChecks)
         if menu then closeMenu() end
         promptId, teller = nil, nil -- loading a save removes the game's prompts
         vise.log("[leonida] save read (generation " .. tostring(gen) .. "): " .. (if ready then encode() else "unreadable"))
@@ -618,7 +811,12 @@ vise.on_tick(function(_dt: number)
     end
 
     menuTick()
+    checkLatePayments()
     local clockNow = vise.time.clock()
+    if unsaved and ready and clockNow >= nextSaveRetry then
+        nextSaveRetry = clockNow + 1
+        save()
+    end
     if menu then blockUntil = clockNow + BLOCK_AFTER_CLOSE end
     if clockNow < blockUntil then blockControls() end
     -- The panel is drawn only while the menu is open (ui_kit draws every frame)
