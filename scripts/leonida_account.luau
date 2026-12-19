@@ -1,5 +1,5 @@
 --!strict
--- Leonida Account v0.2.0-beta (test build) - banking at the bank teller's counter.
+-- Leonida Account v0.3.0 - banking at the bank teller's counter.
 -- Jason and Lucia each have their own account; balances live inside the story save.
 -- Walk up to a bank teller and the game's own prompt shows: [F] BANK ACCOUNT.
 -- Pressing it opens the game's list menu; a panel under your money (top right) shows
@@ -28,6 +28,43 @@ local TELLER_RANGE = 2.6     -- metres to the teller (behind the counter)
 -- Too high: try -0.4; too low: try -0.1 (saving the file applies it in game).
 local PROMPT_HEIGHT = -0.2
 local NOTICE_SECONDS = 3     -- seconds a result or error stays on the panel
+local HISTORY_ROWS = 10      -- transactions shown in the HISTORY list
+local VERSION = "0.3.0"
+local ACCENT_CASH = { 46, 204, 113, 1 }    -- panel stripe in the cash lists (r, g, b, a)
+local ACCENT_BUCKME = { 160, 110, 235, 1 } -- ... and in the BuckMe lists
+local HINT_SECONDS = 6       -- seconds a small notice stays up (one at a time, in turn)
+-- Bank branches: a bank sign on the map for each, and near one with no teller inside
+-- (closed, or no counter) a small notice says to try another branch.
+-- bank(x, y, z, name, metres): the door, as CTRL + ALT + K logs it there; z 0 = the
+-- height is not known (only x and y count).
+-- Bank list: "GTA VI Landmarks Data" (CC BY 4.0) by gtadb.org and contributors,
+-- https://map.gtadb.org, as listed by Kerosene; every door checked in game (GTA VI
+-- 1.0.2.1, chapter 1 save). Add more the same way.
+type Bank = { x: number, y: number, z: number, name: string, range: number }
+local function bank(x: number, y: number, z: number, name: string, range: number): Bank
+    return { x = x, y = y, z = z, name = name, range = range }
+end
+local BANKS: { Bank } = {
+    bank(-2688.4, -6149.6, 4.9, "Fleeca", 6), -- Key Lento (no teller early in the story)
+    bank(-2235.1, -3262.1, 10.4, "Payline Loans", 10), -- Hamlet (MoneyShift)
+    bank(1680.7, 57.7, 3.2, "Fleeca", 10), -- Ocean Beach
+    bank(1501.0, 1812.7, 5.9, "Fleeca", 10), -- Vice Beach, SW 4th St
+    bank(-942.6, -1102.9, 2.7, "Fleeca", 10), -- Tequesta
+    bank(1747.4, 1315.1, 3.9, "Lombank", 10), -- Ocean Beach
+    bank(1652.0, 32.3, 3.2, "Lombank", 10), -- Vice Beach
+    bank(-1134.9, -1452.4, 3.0, "Lombank", 10), -- Tequesta
+    bank(1712.4, 1347.6, 3.7, "Leonida National Bank", 10), -- Ocean Beach (no teller early)
+    bank(-543.2, -293.6, 3.2, "Leonida National Bank", 10), -- Downtown Vice City (no teller early)
+    bank(-6934.2, 269.9, 14.3, "Gibson Brothers Bank", 10), -- Capri
+    bank(-1392.9, 2803.7, 10.8, "Druthers State Bank", 10), -- Belville
+}
+local SHOW_BANKS_ON_MAP = true   -- false: no bank signs on the map
+local BANK_MARK_COLOR = 0x1B1C1E  -- the $ on the sign: dark, as on the game's shop signs
+local BANK_ICON_SIZE = 1.0        -- bank sign size on the map and radar (0.5 .. 2.0)
+local TELLER_FROM_DOOR = 20      -- metres from the door: a teller nearer means the branch is open
+local CLOSED_HINT_DELAY = 1      -- seconds near the door before the notice
+local CLOSED_HINT_GAP = 45       -- seconds at least between two notices
+local CLOSED_HINT_CAR_SPEED = 2.8 -- in a car only below this (metres a second, about 10 km/h)
 -- Pause (seconds) between closing one list and opening the next, so the game has
 -- time to take the old list down. If menus ever look mixed up, try 0.4.
 local MENU_SWITCH_DELAY = 0.25
@@ -153,6 +190,9 @@ local accounts: { [string]: number } = {}
 local extra: { string } = {} -- save items this version doesn't know: written back unchanged
 local learnedLimit: number? = nil -- BuckMe limit learned for this save ("L=" in the save)
 local chosenLimit: number? = nil -- BuckMe limit picked at the teller for this save ("C=")
+-- Last transactions, newest first ("T=" items): who.kind.amount[.other]
+local HISTORY_MAX = 20
+local history: { string } = {}
 local generation = -1
 local ready = false
 
@@ -161,6 +201,7 @@ local function encode(): string
     for who, amount in accounts do table.insert(parts, who .. "=" .. tostring(amount)) end
     if learnedLimit then table.insert(parts, "L=" .. tostring(learnedLimit)) end
     if chosenLimit then table.insert(parts, "C=" .. tostring(chosenLimit)) end
+    for _, entry in history do table.insert(parts, "T=" .. entry) end
     for _, item in extra do table.insert(parts, item) end
     return table.concat(parts, ";")
 end
@@ -170,6 +211,7 @@ local function decode(payload: string?)
     table.clear(extra)
     learnedLimit = nil
     chosenLimit = nil
+    table.clear(history)
     if payload == nil then return end
     local tag = payload:sub(1, 2)
     if tag ~= "B1" and tag ~= "B2" then return end
@@ -177,14 +219,19 @@ local function decode(payload: string?)
         local who, amount = item:match("^(0x%x+)=(%d+)$")
         local limit = item:match("^L=(%d+)$")
         local chosen = item:match("^C=(%d+)$")
+        local entry = item:match("^T=(.+)$")
         if who then
             accounts[who] = tonumber(amount) or 0
         elseif limit then
             learnedLimit = tonumber(limit)
         elseif chosen then
             chosenLimit = tonumber(chosen)
-        elseif item ~= "B1" and item ~= "B2" and item:sub(1, 1) ~= "@" then
-            table.insert(extra, item) -- "@" items were old ATM data: dropped
+        elseif entry then
+            if #history < HISTORY_MAX then table.insert(history, entry) end
+        elseif item ~= "B1" and item ~= "B2" and item:sub(1, 1) ~= "@"
+            and not item:match("^H=%d+$") and item ~= "I=1" then
+            -- dropped: "@" old ATM data, "H=" and "I=1" (hint counts of 0.3.0 test builds)
+            table.insert(extra, item)
         end
     end
 end
@@ -257,6 +304,66 @@ local function whoAmI(): string?
     return tostring(model)
 end
 
+-- Remembers that this character has been played in this save: they get an account
+-- (at $0), which is what lets the other character send them money.
+local function noteCharacter()
+    if not ready then return end
+    local who = whoAmI()
+    if who == nil or NAMES[who] == nil or accounts[who] ~= nil then return end
+    accounts[who] = 0
+    if save() then
+        vise.log("[leonida] " .. NAMES[who] .. " played in this save: account opened")
+    else
+        accounts[who] = nil
+    end
+end
+
+------------------------------------------------------------------ history
+-- Short codes for the two main characters keep the save small.
+local function shortWho(who: string): string
+    local name = NAMES[who]
+    return if name then name:sub(1, 1) else who
+end
+local function longWho(code: string): string
+    for key, name in NAMES do
+        if name:sub(1, 1) == code then return key end
+    end
+    return code
+end
+
+-- kind: D cash in, W cash out, F from BuckMe, B to BuckMe, S sent, R received
+local function addHistory(who: string, kind: string, amount: number, other: string?)
+    if amount <= 0 then return end
+    local entry = shortWho(who) .. "." .. kind .. "." .. tostring(math.floor(amount))
+        .. (if other then "." .. shortWho(other) else "")
+    table.insert(history, 1, entry)
+    while #history > HISTORY_MAX do table.remove(history) end
+    saveOrRetry("history")
+end
+
+-- This character's last transactions as panel lines, newest first.
+local function historyLines(who: string, count: number): { string }
+    local out: { string } = {}
+    for _, entry in history do
+        local w, kind, amount, other = entry:match("^([^.]+)%.(%a)%.(%d+)%.?([^.]*)$")
+        if w and longWho(w) == who then
+            local a = money(tonumber(amount) or 0)
+            local otherName = NAMES[longWho(other or "")] or "?"
+            -- One menu row each: what happened, then the amount (+ in, - out)
+            local line = if kind == "D" then "Cash in +" .. a
+                elseif kind == "W" then "Cash out -" .. a
+                elseif kind == "F" then "From BuckMe +" .. a
+                elseif kind == "B" then "To BuckMe -" .. a
+                elseif kind == "S" then "Sent to " .. otherName .. " -" .. a
+                elseif kind == "R" then "From " .. otherName .. " +" .. a
+                else a
+            table.insert(out, line)
+            if #out >= count then break end
+        end
+    end
+    return out
+end
+
 ------------------------------------------------------------------ rules
 -- If something stands in the way, returns the text to show on the panel.
 local function blocked(): string?
@@ -277,6 +384,7 @@ end
 local MSG_UNREADABLE = "Couldn't read your balance. Nothing moved."
 local MSG_REFUSED = "The game didn't accept the transaction. Nothing moved."
 local MSG_SAVE = "Couldn't write to your save. Nothing moved."
+local MSG_BUCKME_EMPTY = "Your BuckMe is empty or not open yet."
 
 local function bookError(reason: string?): string
     return if reason == "unreadable" then MSG_UNREADABLE else MSG_REFUSED
@@ -290,7 +398,7 @@ local function deposit(who: string, bucket: number, amount: number): (string?, n
     if have == nil then return MSG_UNREADABLE, 0 end
     local usable = if bucket == BANK then have - 1 else have
     amount = math.min(amount, usable)
-    if amount <= 0 then return (if bucket == WALLET then "You have no cash to deposit." else "Your BuckMe is empty."), 0 end
+    if amount <= 0 then return (if bucket == WALLET then "You have no cash to deposit." else MSG_BUCKME_EMPTY), 0 end
     local moved, reason = book(bucket, -amount)
     local taken = -moved
     if taken <= 0 then return bookError(reason), 0 end
@@ -305,12 +413,14 @@ local function deposit(who: string, bucket: number, amount: number): (string?, n
             saveOrRetry("deposit refund short by " .. tostring(taken - returned))
             vise.log(string.format("[leonida] deposit: save failed and only %s of %s went back; the rest stays on the account",
                 money(returned), money(taken)))
+            addHistory(who, if bucket == WALLET then "D" else "F", taken - returned)
             return nil, taken - returned
         end
         accounts[who] = old
         return MSG_SAVE, 0
     end
     vise.log(string.format("[leonida] deposited %s, account %s", money(taken), money(accounts[who] or 0)))
+    addHistory(who, if bucket == WALLET then "D" else "F", taken)
     return nil, taken
 end
 
@@ -320,7 +430,7 @@ local function withdraw(who: string, bucket: number, amount: number, room: numbe
     local old = accounts[who] or 0
     if old <= 0 then return "Your account is empty.", 0 end
     if bucket == BANK and (balance(BANK) or 0) <= 0 then
-        return "Your BuckMe is empty. Deposit at an ATM first.", 0
+        return MSG_BUCKME_EMPTY, 0
     end
     amount = math.min(amount, old, room)
     if amount <= 0 then
@@ -342,6 +452,7 @@ local function withdraw(who: string, bucket: number, amount: number, room: numbe
         if given == 0 then return bookError(reason), 0 end
     end
     vise.log(string.format("[leonida] withdrew %s, account %s", money(given), money(accounts[who] or 0)))
+    addHistory(who, if bucket == WALLET then "W" else "B", given)
     return nil, given
 end
 
@@ -357,6 +468,8 @@ local function transfer(from: string, to: string, amount: number): (string?, num
         return MSG_SAVE, 0
     end
     vise.log(string.format("[leonida] sent %s to %s, account %s", money(amount), NAMES[to] or to, money(accounts[from] or 0)))
+    addHistory(to, "R", amount, from)
+    addHistory(from, "S", amount, to)
     return nil, amount
 end
 
@@ -372,6 +485,9 @@ type Action = {
     rowLabel: ((amount: number) -> string)?, -- row text of an amount, if not money
     -- Optional: a row text and message that depend on who is playing, and when to show it
     showsLimit: boolean?, -- the panel shows the BuckMe limit in this list
+    showsRoom: boolean?, -- ... and how much more fits in BuckMe
+    isHistory: boolean?, -- BACK, then the last transactions as greyed rows
+    accent: string?, -- panel stripe: "cash" green, "buckme" purple (else pink)
     label: ((who: string) -> string)?, doneFor: ((who: string) -> string)?, only: ((who: string) -> boolean)?,
 }
 
@@ -399,23 +515,30 @@ end
 
 -- done: the message after a successful transaction (%s = amount booked)
 local ACTIONS: { Action } = {
-    { text = "DEPOSIT CASH", done = "Deposited %s.", amounts = AMOUNTS_CASH, run = function(who, a)
+    { text = "DEPOSIT CASH", done = "Deposited %s.", amounts = AMOUNTS_CASH, accent = "cash", run = function(who, a)
         return deposit(who, WALLET, amountOf(a)) end },
-    { text = "WITHDRAW CASH", done = "Withdrew %s.", amounts = AMOUNTS_CASH, run = function(who, a)
+    { text = "WITHDRAW CASH", done = "Withdrew %s.", amounts = AMOUNTS_CASH, accent = "cash", run = function(who, a)
         return withdraw(who, WALLET, amountOf(a), walletRoom()) end },
-    { text = "FROM BUCKME", done = "Moved %s from BuckMe.", amounts = AMOUNTS_BUCKME, run = function(who, a)
+    { text = "FROM BUCKME", done = "Moved %s from BuckMe.", amounts = AMOUNTS_BUCKME, accent = "buckme", run = function(who, a)
         return deposit(who, BANK, amountOf(a)) end },
-    { text = "TO BUCKME", done = "Moved %s to BuckMe.", amounts = AMOUNTS_BUCKME, showsLimit = true, run = function(who, a)
+    { text = "TO BUCKME", done = "Moved %s to BuckMe.", amounts = AMOUNTS_BUCKME, accent = "buckme", showsLimit = true, showsRoom = true, run = function(who, a)
         return withdraw(who, BANK, amountOf(a), buckmeRoom()) end },
     { text = "SEND", done = "Sent %s.", amounts = AMOUNTS_SEND,
         label = function(who) return "SEND TO " .. string.upper(NAMES[otherOf(who) or ""] or "?") end,
         doneFor = function(who) return "Sent %s to " .. (NAMES[otherOf(who) or ""] or "?") .. "." end,
-        only = function(who) return otherOf(who) ~= nil end,
+        -- Only once the other character has been played in this save (so not while the
+        -- story hasn't introduced them yet, for example Lucia in prison at the start)
+        only = function(who)
+            local to = otherOf(who)
+            return to ~= nil and accounts[to] ~= nil
+        end,
         run = function(who, a)
             local to = otherOf(who)
             if to == nil then return "Not available for this character.", 0 end
             return transfer(who, to, amountOf(a))
         end },
+    { text = "HISTORY", done = "", amounts = {}, isHistory = true,
+        run = function(_who, _a) return nil, 0 end },
 }
 
 -- BUCKME LIMIT: pick the story's limit for this save, or AUTOMATIC.
@@ -547,17 +670,26 @@ local function refreshPanel()
     end
     -- In the TO BUCKME list: the BuckMe limit in use, so players see why it stops where
     -- it does. In automatic mode also how the limit rises.
+    if m.action and m.action.isHistory then
+        table.insert(lines, { "Last transactions, newest first.", UI.look.colors.footer })
+    end
     if m.action and m.action.showsLimit then
+        if m.action.showsRoom then
+            table.insert(lines, "Room left: " .. money(math.max(0, buckmeRoom())))
+        end
         local how = if BUCKME_LIMIT > 0 then "set in the file"
             elseif chosenLimit then "picked by you" else "automatic"
         table.insert(lines, { "BuckMe limit: " .. money(buckmeLimit()), UI.look.colors.footer })
         table.insert(lines, { "(" .. how .. ")", UI.look.colors.footer })
     end
     local name = NAMES[m.who]
+    local kind = m.action and m.action.accent
     local fields = {
         title = if name then name .. "'s Account" else "Leonida Account",
         value = money(accounts[m.who] or 0),
         lines = lines,
+        -- the HUD's own colours: cash green, BuckMe purple
+        accent = if kind == "cash" then ACCENT_CASH elseif kind == "buckme" then ACCENT_BUCKME else UI.look.colors.pink,
     }
     if panel then
         panel:set(fields)
@@ -589,6 +721,12 @@ local function draw(highlight: number?)
     local stay = false
     if m.locked then
         table.insert(rows, rowText("CLOSE"))
+    elseif m.action and m.action.isHistory then
+        -- BACK first, then the last 10 transactions greyed (A on them does nothing)
+        table.insert(rows, rowText("BACK"))
+        local past = historyLines(m.who, HISTORY_ROWS)
+        if #past == 0 then table.insert(rows, { text = rowText("No transactions yet"), enabled = false }) end
+        for _, line in past do table.insert(rows, { text = rowText(line), enabled = false }) end
     elseif m.action == nil then
         for _, a in m.actions do table.insert(rows, rowText(if a.label then a.label(m.who) else a.text)) end
         table.insert(rows, rowText("CLOSE"))
@@ -626,6 +764,7 @@ local function switchTo(action: Action?, row: number)
     if m == nil then return end
     ListMenu.close()
     m.action = action
+    refreshPanel()
     m.pendingRow = row
     m.drawAt = vise.time.clock() + MENU_SWITCH_DELAY
 end
@@ -664,7 +803,10 @@ local function menuTick()
         end
     else
         local action = m.action
-        if event == "picked" and row and action.amounts[row] then
+        if action.isHistory then
+            -- BACK (row 1) or B: back to the main menu. Greyed rows report "blocked" (ignored above).
+            switchTo(nil, table.find(m.actions, action) or 1)
+        elseif event == "picked" and row and action.amounts[row] then
             -- The list stays open; the result shows on the panel, the balance on its right
             local why = blocked()
             local moved, message = 0, nil
@@ -773,14 +915,195 @@ local function diagnose()
     end
 end
 
+------------------------------------------------------------------ hints
+-- Small notices at the top right (the same box as the teller panel), one at a time:
+-- each waits for the one before it to go, none replaces another. They take no controls.
+-- Without the UI kit: subtitles.
+local hintPanel: any = nil
+local hintUntil = 0
+local hintQueue: { string } = {}
+local function hideHint()
+    if hintPanel then pcall(hintPanel.remove, hintPanel) end
+    hintPanel = nil
+end
+local function showHint(body: string)
+    if table.find(hintQueue, body) then return end -- already waiting
+    if #hintQueue >= 3 then return end
+    table.insert(hintQueue, body)
+end
+-- Every tick: the shown notice goes when its time is up (or the menu opens),
+-- then the next one in line comes up (not while the menu is open).
+local function hintTick(now: number)
+    if hintPanel and (menu or now >= hintUntil) then hideHint() end
+    if hintPanel or menu or #hintQueue == 0 or now < hintUntil then return end
+    local body = table.remove(hintQueue, 1) :: string
+    hintUntil = now + HINT_SECONDS
+    if UI then
+        local ok, p = pcall(UI.panel, { title = "Leonida Account", lines = wrap(body) })
+        if ok then
+            hintPanel = p
+            return
+        end
+        vise.log("[leonida] notice not shown: " .. tostring(p))
+    end
+    pcall(vise.subtitle.show, body, HINT_SECONDS * 1000)
+end
+
+-- On every save load (and at the start of the game): the mod is here, and how to use it.
+local INTRO_DELAY = 8
+local loadedAt = 0
+local introDone = false
+local function checkIntro(now: number)
+    if introDone or not ready or now < loadedAt + INTRO_DELAY then return end
+    if call("VISE::_IS_MISSION_ACTIVE", "->b") ~= false then return end
+    introDone = true
+    showHint("Leonida Account " .. VERSION .. " loaded. Walk up to any bank teller to use your account.")
+end
+
+-- Near a bank with no teller around (closed, or no counter inside): say to try another
+-- one. On foot, or in a car that has (nearly) stopped. Again only after leaving and
+-- coming back, and CLOSED_HINT_GAP seconds after the last one.
+local closedNearSince: number? = nil
+local closedArmed = true -- false after a notice (or an open branch) until the player leaves
+local nextClosedHint = 0
+local function checkClosedBranch(now: number)
+    if not ready then return end
+    local ped = me()
+    if ped == nil then return end
+    local x, y, z = call("ENTITY::GET_ENTITY_COORDS", "h,b->v3", ped, false)
+    if type(x) ~= "number" or type(y) ~= "number" or type(z) ~= "number" then return end
+    local near: Bank? = nil
+    for _, b in BANKS do
+        local d = math.sqrt((b.x - x) ^ 2 + (b.y - y) ^ 2)
+        if d <= b.range and (b.z == 0 or math.abs(b.z - z) < 4) then near = b end
+    end
+    if near == nil then
+        closedNearSince, closedArmed = nil, true
+        return
+    end
+    local car = call("PED::GET_VEHICLE_PED_IS_USING", "h,b->h", ped, false)
+    if type(car) == "string" and N.handle_valid(car) then
+        local speed = call("ENTITY::GET_ENTITY_SPEED", "h->f32", car)
+        if type(speed) ~= "number" or speed > CLOSED_HINT_CAR_SPEED then
+            closedNearSince = nil
+            return
+        end
+    end
+    if not closedArmed or now < nextClosedHint then return end
+    closedNearSince = closedNearSince or now
+    if now < (closedNearSince :: number) + CLOSED_HINT_DELAY then return end
+    closedArmed = false
+    -- A teller around means the branch is open: nothing to say.
+    -- Measured from the door, so an open bank next door doesn't count.
+    local door = near :: Bank
+    local tellerNear, d = nearestTeller(ped, door.x, door.y, if door.z ~= 0 then door.z else z)
+    if tellerNear ~= nil and d < TELLER_FROM_DOOR then return end
+    if call("VISE::_IS_MISSION_ACTIVE", "->b") ~= false then return end
+    showHint("No bank teller here right now. Try another bank branch.")
+    nextClosedHint = now + CLOSED_HINT_GAP
+    vise.log(string.format("[leonida] no-teller notice at %s (%.1f, %.1f)", (near :: Bank).name, x, y))
+end
+
+-- Bank signs on the map (the game's own bank icon), through VISE's game UI library.
+-- Put again after each save load. If the library or the map support is missing, the
+-- mod works on without them.
+local GameUI: any = nil
+local bankStyle: number? = nil
+local bankRow: number? = nil
+local bankBlips: { number } = {}
+local blipsWanted = false
+local BANK_SPRITE = 0x8A7166BC -- the game's bank sign
+local BLIP_STYLE_STORE = 0xFF09764C -- joaat("blip_style_store")
+local bankParent = "safehouse"
+local function removeBankBlips()
+    if GameUI == nil then return end
+    for _, id in bankBlips do pcall(GameUI.map.remove_blip, id) end
+    table.clear(bankBlips)
+end
+local function placeBankBlips()
+    blipsWanted = false
+    if not SHOW_BANKS_ON_MAP then return end
+    if GameUI == nil then
+        local ok, lib = pcall(require, "game_ui")
+        if not ok then
+            vise.log("[leonida] no bank signs on the map (game_ui not loaded): " .. tostring(lib))
+            SHOW_BANKS_ON_MAP = false
+            return
+        end
+        GameUI = lib
+    end
+    removeBankBlips()
+    if bankStyle == nil then
+        -- Our own filter row on the pause map ("Leonida Banks", with a bank picture).
+        -- Without the picture, a plain row; without rows, plain signs.
+        if bankRow == nil then
+            local rok, row, rwhy = pcall(GameUI.map.row, "leonida_banks",
+                { label = "Leonida Banks", image = "leonida_account/bank_row.png", glyph = true })
+            if not (rok and type(row) == "number") then
+                vise.log("[leonida] map row picture not taken: " .. tostring(if rok then rwhy else row))
+                rok, row, rwhy = pcall(GameUI.map.row, "leonida_banks", { label = "Leonida Banks" })
+            end
+            if rok and type(row) == "number" then
+                bankRow = row
+            else
+                vise.log("[leonida] no map row for the bank signs: " .. tostring(if rok then rwhy else row))
+            end
+        end
+        -- Parent "store" (as Vice Living's businesses): like the game's own shops, the
+        -- signs show when you come near and stay out of the quick navigation. If the
+        -- game doesn't take it, the default parent (safehouse).
+        -- The sign: a $ (our picture) on the game's own plate, in the store colours.
+        -- Without custom pictures, the game's bank sign.
+        local mark = BANK_SPRITE
+        local sok, dollar, swhy = pcall(GameUI.map.sprite, "leonida_dollar",
+            { image = "leonida_account/dollar.png", frame = "bank" })
+        if sok and type(dollar) == "number" then
+            mark = dollar
+        else
+            vise.log("[leonida] $ sign not made, bank sign instead: " .. tostring(if sok then swhy else dollar))
+        end
+        local look = { parent = BLIP_STYLE_STORE, sprite = mark, sprite_color = BANK_MARK_COLOR,
+            size = BANK_ICON_SIZE, category = bankRow }
+        local ok, style, why = pcall(GameUI.map.style, "leonida_bank", look)
+        if not ok or type(style) ~= "number" then
+            vise.log("[leonida] store look not taken, plain bank signs: " .. tostring(if ok then why else style))
+            look.parent = nil
+            ok, style, why = pcall(GameUI.map.style, "leonida_bank", look)
+        else
+            bankParent = "store"
+        end
+        if not ok or type(style) ~= "number" then
+            vise.log("[leonida] no bank signs on the map (style): " .. tostring(if ok then why else style))
+            SHOW_BANKS_ON_MAP = false
+            return
+        end
+        bankStyle = style
+    end
+    local placed = 0
+    for _, b in BANKS do
+        local ok, id, why = pcall(GameUI.map.blip, { x = b.x, y = b.y, z = b.z },
+            { style = bankStyle, text = b.name })
+        if ok and type(id) == "number" then
+            table.insert(bankBlips, id)
+            placed += 1
+        elseif placed == 0 then
+            vise.log("[leonida] bank sign not placed: " .. tostring(if ok then why else id))
+        end
+    end
+    vise.log("[leonida] bank signs on the map: " .. tostring(placed) .. " of " .. tostring(#BANKS)
+        .. (if bankRow then " (row Leonida Banks" else " (no own row") .. ", " .. bankParent .. " look)")
+end
+
 ------------------------------------------------------------------ main loop
-vise.log("[leonida] Leonida Account 0.2.0-beta loaded: BuckMe limit " .. (if BUCKME_LIMIT > 0 then money(BUCKME_LIMIT) else "automatic"))
+vise.log("[leonida] Leonida Account " .. VERSION .. " loaded: BuckMe limit " .. (if BUCKME_LIMIT > 0 then money(BUCKME_LIMIT) else "automatic"))
 
 -- When the script reloads or is removed, don't leave the menu on screen
 if type(vise.on_unload) == "function" then
     pcall(vise.on_unload, function(_reason: string)
         menu = nil
         hidePanel()
+        hideHint()
+        if GameUI then pcall(GameUI.close_all) end
     end)
 end
 
@@ -791,6 +1114,10 @@ vise.on_tick(function(_dt: number)
         ready = err ~= "not_read"
         decode(payload)
         unsaved = false -- a newly loaded save replaces anything not saved yet
+        loadedAt = vise.time.clock()
+        closedNearSince, closedArmed, nextClosedHint = nil, true, 0
+        introDone = false
+        blipsWanted = ready
         table.clear(lateChecks)
         if menu then closeMenu() end
         promptId, teller = nil, nil -- loading a save removes the game's prompts
@@ -819,12 +1146,15 @@ vise.on_tick(function(_dt: number)
     end
     if menu then blockUntil = clockNow + BLOCK_AFTER_CLOSE end
     if clockNow < blockUntil then blockControls() end
-    -- The panel is drawn only while the menu is open (ui_kit draws every frame)
-    if UI and panel then
+    hintTick(clockNow)
+    if GameUI then pcall(GameUI.update) end
+    -- The panel is drawn only while the menu or a hint is up (ui_kit draws every frame)
+    if UI and (panel or hintPanel) then
         local ok, why = pcall(UI.tick, _dt)
         if not ok then
             vise.log("[leonida] panel draw failed: " .. tostring(why))
             hidePanel()
+            hideHint()
             UI = nil
         end
     end
@@ -834,11 +1164,16 @@ vise.on_tick(function(_dt: number)
     if now >= nextScan then
         nextScan = now + 0.5
         scan()
+        checkIntro(now)
+        checkClosedBranch(now)
+        -- Bank signs: a few seconds after a save load, once the map is up
+        if blipsWanted and now >= loadedAt + 3 then placeBankBlips() end
     end
     -- Check the BuckMe limit now and then (to learn it after an ATM deposit and such)
     if now >= nextLearn then
         nextLearn = now + 10
         learnLimit(balance(BANK))
+        noteCharacter()
     end
 
     if promptId and Prompt.pressed(promptId) then

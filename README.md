@@ -1,8 +1,16 @@
-# Leonida Account v0.2.0-beta (test build)
+# Leonida Account 0.3.0
 
 **A personal bank account for Jason and Lucia, at the bank teller's counter.**
 
-> **Test build.** This mod has been played and tested through part of the story only. How it behaves in later chapters, especially when the game raises your BuckMe limit, isn't known yet. Back up your save before installing, and please report anything odd with your `vise.log`.
+| | |
+|---|---|
+| **Version** | 0.3.0 |
+| **Game** | GTA VI 1.0.2.1, offline story mode |
+| **Tested on** | VODKA port (AmericasLauncher), VISE 0.9.0, keyboard and Xbox controller |
+| **Needs** | VISE 0.8.0 or newer, with its `scripts\lib` files |
+| **Works with** | Vice Living, Kerosene (not needed) |
+
+Back up your save before installing, and please report anything odd with your `vise.log`.
 
 The game limits how much money you can hold: $20,000 in your pocket, and a BuckMe balance that grows with the story. Leonida Account gives each character their own account with no upper limit, so the money you make doesn't go to waste. You use it only at real bank tellers, and it never breaks the game's own limits.
 
@@ -11,6 +19,9 @@ The game limits how much money you can hold: $20,000 in your pocket, and a BuckM
 - **Separate accounts for Jason and Lucia,** stored in your story save. They go wherever your save goes.
 - **Teller-only banking.** Walk up to any bank teller and press the game's own **[F] BANK ACCOUNT** prompt. No phone apps and no menus anywhere else.
 - **Five actions:** deposit cash, withdraw cash, move money from BuckMe, move money to BuckMe, and send money between Jason and Lucia.
+- **HISTORY:** your last 10 transactions, newest first, right in the teller menu, under a BACK row. Transactions are greyed and cannot be picked.
+- **Banks on the map:** a $ sign at the door of each bank branch (12 of them), in the colours of the game's shop signs. Like the game's own shops, a sign shows when you come near and stays out of the quick navigation. They have their own **Leonida Banks** filter row on the pause map.
+- **Small notices:** when a save loads, a small notice at the top right says the mod is ready. At a bank with no teller inside (closed, or no counter), it says to try another branch. Notices come one at a time, go away by themselves and never take your controls.
 - **BuckMe limit per save:** pick your story limit at the teller under **BUCKME LIMIT** ($15,000 / $100,000 / $500,000 / $2,000,000, chapters 1 to 4), or leave it on automatic.
 - **Respects the game's limits.** It never puts more than $20,000 in your pocket, and never pushes BuckMe over your story limit (going over the limit stops ATMs from paying out).
 - **Game-style UI.** It uses the game's own list menu and world prompt. A panel under your money shows your balance and the result of each transaction.
@@ -19,24 +30,28 @@ The game limits how much money you can hold: $20,000 in your pocket, and a BuckM
 - **Rules:** not available during missions, while wanted, or with a weapon drawn.
 - Works with **keyboard and controller.**
 
-## Status
+## Tested
 
-- **Tested:** early and mid story, as Jason and Lucia, at several banks, with keyboard and controller, on VISE 0.8.0 and 0.9.0.
-- **Not tested yet:** later chapters, and the higher BuckMe limits the story unlocks.
+- **Port:** VODKA (AmericasLauncher), game build 1.0.2.1.
+- **VISE:** 0.8.0 and 0.9.0.
+- **Story:** chapter 1 (before BuckMe opens) and chapter 2, as Jason and Lucia, at several banks.
+- **Controls:** keyboard and Xbox controller.
+- **Not tested yet:** chapters 3 and 4, and the higher BuckMe limits they unlock.
 
 ## Requirements
 
 - GTA VI **1.0.2.1**, offline story mode.
-- **VISE 0.8.0 or newer** (tested on 0.8.0 and 0.9.0), with its `scripts\lib` files (`prompt_helpers`, `ui_kit`). These come with VISE.
+- **VISE 0.8.0 or newer,** with its `scripts\lib` files (`prompt_helpers`, `ui_kit`, `game_ui`). These come with VISE.
 
 ## Install
 
 1. Copy `scripts\leonida_account.luau` into your game's `scripts` folder.
 2. Copy `scripts\lib\leonida_list_menu.luau` into your game's `scripts\lib` folder.
-3. Start the game. Your `vise.log` should show `[leonida] Leonida Account 0.2.0-beta loaded`.
-4. Walk up to a bank teller.
+3. Copy the `scripts\leonida_account` folder (the pictures for the map signs and the map row) into your game's `scripts` folder.
+4. Start the game. Your `vise.log` should show `[leonida] Leonida Account 0.3.0 loaded`.
+5. Walk up to a bank teller.
 
-To uninstall, delete the two files. Your balances stay in your save and come back if you install the mod again.
+To uninstall, delete the two files and the `leonida_account` folder. Your balances stay in your save and come back if you install the mod again.
 
 ## Settings
 
@@ -44,11 +59,14 @@ Open `leonida_account.luau` in a text editor. The settings are at the top. Savin
 
 - `BUCKME_LIMIT`: leave it at `0` (the default) and pick your limit at the teller under **BUCKME LIMIT**. The story's limits are $15,000 (chapter 1), $100,000 (chapter 2), $500,000 (chapter 3) and $2,000,000 (chapter 4). If you don't pick one, the mod learns it per save: it starts at $15,000 and moves up a step whenever the game itself puts BuckMe over the current step, for example after an ATM deposit. A number here (for example `100000`) is used for every save instead, and hides BUCKME LIMIT.
 - `PROMPT_HEIGHT`: height of the [F] prompt on the teller.
-- `TELLER_RANGE`, `NOTICE_SECONDS`, `MENU_SWITCH_DELAY`, `USE_TEXT_KEYS`: see the notes next to each.
+- `SHOW_BANKS_ON_MAP`: set to `false` to hide the bank signs on the map.
+- `BANKS`: the bank branches (map signs and the no-teller notice). Add one with its position.
+- `TELLER_RANGE`, `NOTICE_SECONDS`, `HINT_SECONDS`, `MENU_SWITCH_DELAY`, `USE_TEXT_KEYS`: see the notes next to each.
 
 ## Known limits
 
 - **ATMs are not supported,** only tellers.
+- **Some branches have no teller** early in the story (Key Lento Fleeca and both Leonida National Bank branches in chapter 1). There the notice says to try another branch.
 - **Don't pick a limit higher than your story's.** The mod would then fill BuckMe over the real limit and ATMs stop paying out until you bring it back down (FROM BUCKME).
 - **Trainers that set BuckMe** (for example a "BuckMe Amount" option) can make the automatic limit step up too far. Pick your limit under BUCKME LIMIT instead.
 - **The mod always leaves $1 in BuckMe.** The game deletes an empty BuckMe and VISE can't add to it again until you deposit at an ATM.
@@ -66,8 +84,18 @@ Works alongside Vice Living, but doesn't need it.
 
 ## Changes
 
-### 0.2.0-beta
-- New: **SEND TO LUCIA / SEND TO JASON** moves money between the two accounts.
+### 0.3.0
+- New: **HISTORY** at the teller lists your last 10 transactions in the menu (deposits, withdrawals, BuckMe moves, money sent and received), greyed under a BACK row.
+- New: **$ signs on the map** at the doors of 12 bank branches (every door checked in game), shown when you come near like the game's shops, under their own **Leonida Banks** filter row on the pause map.
+- New: small notices at the top right, one at a time: "Leonida Account 0.3.0 loaded" when a save loads, and "No bank teller here right now" at a bank with no teller (on foot or in a stopped car, at most once every 45 seconds).
+- New: the panel's side stripe is green in the cash lists and purple in the BuckMe lists.
+- New: the TO BUCKME list shows how much room is left in BuckMe.
+- SEND TO LUCIA / SEND TO JASON now shows only once the other character has been played in that save.
+- Clearer message when BuckMe is empty or not open yet.
+- The panel's limit lines now show as soon as you open a list.
+
+### 0.2.0
+- New: **SEND TO LUCIA / SEND TO JASON** moves money between the two accounts. It shows up once the other character has been played in that save (so not while the story hasn't introduced them yet).
 - Fix: if a save failed after money had already moved (a short withdrawal, or a deposit whose refund didn't fully go back), money could be lost. Now the account keeps the right amount and the mod retries the save every second.
 - Better error messages instead of a plain "Transaction failed."
 - New: **BUCKME LIMIT** at the teller: pick your story limit for this save (chapters 1 to 4) or AUTOMATIC.
@@ -78,7 +106,7 @@ Works alongside Vice Living, but doesn't need it.
 
 ## Credits & license
 
-MIT License, see `LICENSE`. `leonida_list_menu.luau` is a modified copy of VISE's `list_menu_helpers.luau`, and the panel uses VISE's `ui_kit` (VISE: MIT License, © 2026 letilav0). See `THIRD-PARTY-NOTICES.md`.
+MIT License, see `LICENSE`. `leonida_list_menu.luau` is a modified copy of VISE's `list_menu_helpers.luau`, and the panel and map signs use VISE's `ui_kit` and `game_ui` (VISE: MIT License, © 2026 letilav0). Bank positions: "GTA VI Landmarks Data" by gtadb.org and contributors (CC BY 4.0), as listed by Kerosene. See `THIRD-PARTY-NOTICES.md`.
 
 **Contains no game files.** Offline single player only.
 
