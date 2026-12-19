@@ -1,0 +1,108 @@
+diff --git a/vice-living/src/homes.cpp b/vice-living/src/homes.cpp
+index 7c46df8..6dafba2 100644
+--- a/vice-living/src/homes.cpp
++++ b/vice-living/src/homes.cpp
+@@ -11,6 +11,7 @@
+ // by picking it up and carrying it. Your partner (the other lead) can come home and help.
+ #include "kerosene.h"
+ #include "keys.h"
++#include "leonida_link.h"
+ #include <cmath>
+ #include <algorithm>
+ #include <map>
+@@ -643,7 +644,14 @@ bool pay(int64_t price, std::string* how) {
+     }
+     if (wallet::balances(bal) != wallet::Result::Ok) { *how = "your money can't be read now"; return false; }
+     const int64_t bank = bal[1];
+-    if (game ? bank < price : bank - price < 1) { *how = util::fmt("not enough money: %s cash, %s in BuckMe", money(cash).c_str(), money(bank).c_str()); return false; }
++    if (game ? bank < price : bank - price < 1) {
++        // Neither covers it: with Leonida Account installed, its account pays (the playing character's).
++        int64_t leo = 0;
++        if (leonida::pay(price, "Vice Living", &leo)) { *how = "paid from your Leonida Account"; return true; }
++        *how = util::fmt("not enough money: %s cash, %s in BuckMe", money(cash).c_str(), money(bank).c_str());
++        if (leonida::present()) *how += util::fmt(", %s in Leonida Account", money(leo).c_str());
++        return false;
++    }
+     const wallet::Result r = game ? wallet::debit(wallet::Bucket::Bank, price) : wallet::set(bank - price, nullptr, nullptr, wallet::Bucket::Bank);
+     if (r != wallet::Result::Ok) { *how = std::string("BuckMe couldn't be charged: ") + wallet::text(r); return false; }
+     *how = "charged to BuckMe";
+@@ -4204,7 +4212,13 @@ std::string cantAfford(int64_t price) {
+     if (game ? cash >= price : cash - price >= 1) return "";
+     if (wallet::balances(bal) != wallet::Result::Ok) return "";
+     if (game ? bal[1] >= price : bal[1] - price >= 1) return "";
+-    return util::fmt("Not enough money: %s cash, %s in BuckMe", money(cash).c_str(), money(bal[1]).c_str());
++    // Leonida Account (optional): its balance when it answers; when it's there but can't answer from
++    // here (not the script thread), pay() decides.
++    int64_t leo = 0;
++    if (leonida::present() && (!leonida::balance(&leo) || leo >= price)) return "";
++    std::string no = util::fmt("Not enough money: %s cash, %s in BuckMe", money(cash).c_str(), money(bal[1]).c_str());
++    if (leonida::present()) no += util::fmt(", %s in Leonida Account", money(leo).c_str());
++    return no;
+ }
+ Ped partnerAround(float within) {
+     const Ped p = partnerPed(false);
+diff --git a/vice-living/src/leonida_link.h b/vice-living/src/leonida_link.h
+new file mode 100644
+index 0000000..cb3fefd
+--- /dev/null
++++ b/vice-living/src/leonida_link.h
+@@ -0,0 +1,59 @@
++// Leonida Account link (optional). Leonida Account is a separate bank mod (a VISE Luau script,
++// https://github.com/wnonymoux-rgb/leonida-account) that keeps money in accounts outside the game's
++// pocket cash and BuckMe. When its small plugin leonida-link.asi is loaded, a purchase that pocket
++// cash and BuckMe can't cover is paid from the playing character's Leonida account instead.
++// Without leonida-link.asi nothing here does anything: Vice Living pays as before.
++//
++// The plugin is looked up on every call (never kept): a mod reload can unload it.
++#pragma once
++#include <windows.h>
++#include <cstdint>
++
++namespace leonida {
++
++// int LeonidaLink_Ask(int op, long long amount, const char* label, long long* balance)
++// op 1 balance, op 2 pay. 1 done, 0 refused, -1 no answer. See leonida-link's source.
++using AskFn = int(__cdecl*)(int, long long, const char*, long long*);
++
++inline AskFn askFn() {
++    const HMODULE m = GetModuleHandleW(L"leonida-link.asi");
++    return m ? reinterpret_cast<AskFn>(GetProcAddress(m, "LeonidaLink_Ask")) : nullptr;
++}
++
++// A call that lands while the plugin is being unloaded is caught (no C++ objects here: SEH rules).
++inline int askGuarded(AskFn f, int op, long long amount, const char* label, long long* balance) {
++#ifdef _MSC_VER
++    __try { return f(op, amount, label, balance); } __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
++#else
++    return f(op, amount, label, balance);
++#endif
++}
++
++// True when leonida-link.asi is loaded (Leonida Account installed).
++inline bool present() { return askFn() != nullptr; }
++
++// The playing character's Leonida balance. False when there's no answer (not installed, not
++// running, or not asked from the script thread).
++inline bool balance(int64_t* out) {
++    *out = 0;
++    const AskFn f = askFn();
++    if (!f) return false;
++    long long b = 0;
++    if (askGuarded(f, 1, 0, nullptr, &b) != 1) return false;
++    *out = b;
++    return true;
++}
++
++// Takes `amount` from the playing character's Leonida account. Worker fiber (the script thread).
++// True when paid; *left is the balance after (or as it was, when refused).
++inline bool pay(int64_t amount, const char* label, int64_t* left) {
++    *left = 0;
++    const AskFn f = askFn();
++    if (!f || amount <= 0) return false;
++    long long b = 0;
++    const int r = askGuarded(f, 2, amount, label, &b);
++    *left = b;
++    return r == 1;
++}
++
++}  // namespace leonida

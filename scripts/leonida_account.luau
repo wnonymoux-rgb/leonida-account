@@ -331,7 +331,7 @@ local function longWho(code: string): string
     return code
 end
 
--- kind: D cash in, W cash out, F from BuckMe, B to BuckMe, S sent, R received
+-- kind: D cash in, W cash out, F from BuckMe, B to BuckMe, S sent, R received, V paid to Vice Living
 local function addHistory(who: string, kind: string, amount: number, other: string?)
     if amount <= 0 then return end
     local entry = shortWho(who) .. "." .. kind .. "." .. tostring(math.floor(amount))
@@ -356,6 +356,7 @@ local function historyLines(who: string, count: number): { string }
                 elseif kind == "B" then "To BuckMe -" .. a
                 elseif kind == "S" then "Sent to " .. otherName .. " -" .. a
                 elseif kind == "R" then "From " .. otherName .. " +" .. a
+                elseif kind == "V" then "Vice Living -" .. a
                 else a
             table.insert(out, line)
             if #out >= count then break end
@@ -1094,6 +1095,76 @@ local function placeBankBlips()
         .. (if bankRow then " (row Leonida Banks" else " (no own row") .. ", " .. bankParent .. " look)")
 end
 
+------------------------------------------------------------------ link (Vice Living)
+-- Native plugins (Vice Living) pay from the playing character's account through the small
+-- plugin leonida-link.asi. It sends "leonida.link.ask" ({id, op, amount, label}; op 1 balance,
+-- op 2 pay) and waits for "leonida.link.answer" ({id, op, ok, balance}) in the same tick. A
+-- payment it got too late is sent back as "leonida.link.giveback" ({id}): put the money back.
+local LINK_ASK = "leonida.link.ask"
+local LINK_ANSWER = "leonida.link.answer"
+local LINK_GIVEBACK = "leonida.link.giveback"
+local linkPaid: { [number]: { who: string, amount: number, entry: string } } = {}
+-- The playing character, read in our own tick: the ask comes in the middle of another mod's
+-- script, so the handler reads no game state itself.
+local linkWho: string? = nil
+local nextLinkWho = 0
+local linkPaidOrder: { number } = {}
+
+local function linkAnswer(id: number, op: number, ok: boolean, bal: number)
+    vise.events.emit(LINK_ANSWER, { id = id, op = op, ok = ok, balance = math.floor(bal) })
+end
+
+local function onLinkAsk(p: any)
+    if type(p) ~= "table" then return end
+    local id = tonumber(p.id) or 0
+    local op = tonumber(p.op) or 0
+    if id <= 0 then return end
+    if not ready then return linkAnswer(id, op, false, 0) end
+    local who = linkWho
+    local have = if who then accounts[who] else nil
+    if who == nil or have == nil then return linkAnswer(id, op, false, 0) end
+    if op == 1 then return linkAnswer(id, op, true, have) end
+    if op ~= 2 then return linkAnswer(id, op, false, have) end
+    local amount = math.floor(tonumber(p.amount) or 0)
+    if amount <= 0 or amount > have then return linkAnswer(id, op, false, have) end
+    accounts[who] = have - amount
+    if not save() then
+        accounts[who] = have
+        vise.log("[leonida] link: payment of " .. money(amount) .. " refused, the save couldn't be written")
+        return linkAnswer(id, op, false, have)
+    end
+    addHistory(who, "V", amount)
+    linkPaid[id] = { who = who, amount = amount, entry = history[1] }
+    table.insert(linkPaidOrder, id)
+    while #linkPaidOrder > 20 do linkPaid[table.remove(linkPaidOrder, 1) :: number] = nil end
+    local label = if type(p.label) == "string" and p.label ~= "" then p.label else "a purchase"
+    vise.log(string.format("[leonida] link: %s paid %s for %s, %s left", NAMES[who] or who, money(amount), label,
+        money(have - amount)))
+    showHint(label .. ": " .. money(amount) .. " paid from your account. Balance " .. money(have - amount) .. ".")
+    linkAnswer(id, op, true, have - amount)
+end
+
+local function onLinkGiveBack(p: any)
+    if type(p) ~= "table" then return end
+    local id = tonumber(p.id) or 0
+    local paid = linkPaid[id]
+    if paid == nil then return end
+    linkPaid[id] = nil
+    accounts[paid.who] = (accounts[paid.who] or 0) + paid.amount
+    local at = table.find(history, paid.entry)
+    if at then table.remove(history, at) end
+    saveOrRetry("link give back")
+    vise.log("[leonida] link: " .. money(paid.amount) .. " given back (the purchase didn't go through)")
+end
+
+do
+    local ok, why = pcall(function()
+        vise.events.on(LINK_ASK, onLinkAsk)
+        vise.events.on(LINK_GIVEBACK, onLinkGiveBack)
+    end)
+    if not ok then vise.log("[leonida] link to other mods unavailable: " .. tostring(why)) end
+end
+
 ------------------------------------------------------------------ main loop
 vise.log("[leonida] Leonida Account " .. VERSION .. " loaded: BuckMe limit " .. (if BUCKME_LIMIT > 0 then money(BUCKME_LIMIT) else "automatic"))
 
@@ -1140,6 +1211,10 @@ vise.on_tick(function(_dt: number)
     menuTick()
     checkLatePayments()
     local clockNow = vise.time.clock()
+    if clockNow >= nextLinkWho then
+        nextLinkWho = clockNow + 0.25
+        linkWho = if ready then whoAmI() else nil
+    end
     if unsaved and ready and clockNow >= nextSaveRetry then
         nextSaveRetry = clockNow + 1
         save()
