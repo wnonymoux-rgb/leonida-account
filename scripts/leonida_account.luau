@@ -1,5 +1,5 @@
 --!strict
--- Leonida Account v0.4.1 - banking at the bank teller's counter.
+-- Leonida Account v0.4.4 - banking at the bank teller's counter.
 -- Jason and Lucia each have their own account; balances live inside the story save.
 -- Walk up to a bank teller and the game's own prompt shows: [F] BANK ACCOUNT.
 -- Pressing it opens the game's list menu; a panel under your money (top right) shows
@@ -31,7 +31,7 @@ local TELLER_RANGE = 2.6     -- metres to the teller (behind the counter)
 local PROMPT_HEIGHT = -0.2
 local NOTICE_SECONDS = 3     -- seconds a result or error stays on the panel
 local HISTORY_ROWS = 10      -- transactions shown in the HISTORY list
-local VERSION = "0.4.1"
+local VERSION = "0.4.4"
 local ACCENT_CASH = { 46, 204, 113, 1 }    -- panel stripe in the cash lists (r, g, b, a)
 local ACCENT_BUCKME = { 160, 110, 235, 1 } -- ... and in the BuckMe lists
 local HINT_SECONDS = 6       -- seconds a small notice stays up (one at a time, in turn)
@@ -75,8 +75,11 @@ local CLOSED_HINT_CAR_SPEED = 2.8 -- in a car only below this (metres a second, 
 local GPS_TO_OPEN_BANK = true    -- false: no waypoint, only the notice
 local GPS_MINUTES = 10
 -- Pause (seconds) between closing one list and opening the next, so the game has
--- time to take the old list down. If menus ever look mixed up, try 0.4.
-local MENU_SWITCH_DELAY = 0.25
+-- time to take the old list down. If menus ever look mixed up, try 0.25 or 0.4.
+local MENU_SWITCH_DELAY = 0.15
+-- The same pause when B goes back: the game has already taken its list down then,
+-- so only a very short one. If going back ever shows a mixed-up list, try 0.15.
+local MENU_BACK_DELAY = 0.1
 -- Menu rows get their words through VISE text keys: each text has its own key whose
 -- words never change, so the game can't show a previous list's words in a new list.
 -- If rows ever look blank or wrong, set this to false to use plain strings instead.
@@ -536,6 +539,7 @@ type Action = {
     showsRoom: boolean?, -- ... and how much more fits in BuckMe
     isHistory: boolean?, -- BACK, then the last transactions as greyed rows
     accent: string?, -- panel stripe: "cash" green, "buckme" purple (else pink)
+    instant: boolean?, -- QUICK: runs at once on A (amount ALL), no amount list
     label: ((who: string) -> string)?, doneFor: ((who: string) -> string)?, only: ((who: string) -> boolean)?,
 }
 
@@ -564,32 +568,42 @@ local function amountOf(a: number): number
 end
 
 -- done: the message after a successful transaction (%s = amount booked)
-local ACTIONS: { Action } = {
-    { text = "DEPOSIT CASH", done = "Deposited %s.", amounts = AMOUNTS_CASH, accent = "cash", run = function(who, a)
-        return deposit(who, WALLET, amountOf(a)) end },
-    { text = "WITHDRAW CASH", done = "Withdrew %s.", amounts = AMOUNTS_CASH, accent = "cash", run = function(who, a)
-        return withdraw(who, WALLET, amountOf(a), walletRoom()) end },
-    { text = "FROM BUCKME", done = "Moved %s from BuckMe.", amounts = AMOUNTS_BUCKME, accent = "buckme", run = function(who, a)
-        return deposit(who, BANK, amountOf(a)) end },
-    { text = "TO BUCKME", done = "Moved %s to BuckMe.", amounts = AMOUNTS_BUCKME, accent = "buckme", showsLimit = true, showsRoom = true, run = function(who, a)
-        return withdraw(who, BANK, amountOf(a), buckmeRoom()) end },
-    { text = "SEND", done = "Sent %s.", amounts = AMOUNTS_SEND,
-        label = function(who) return "SEND TO " .. string.upper(NAMES[otherOf(who) or ""] or "?") end,
-        doneFor = function(who) return "Sent %s to " .. (NAMES[otherOf(who) or ""] or "?") .. "." end,
-        -- Only once the other character has been played in this save (so not while the
-        -- story hasn't introduced them yet, for example Lucia in prison at the start)
-        only = function(who)
-            local to = otherOf(who)
-            return to ~= nil and accounts[to] ~= nil
-        end,
-        run = function(who, a)
-            local to = otherOf(who)
-            if to == nil then return "Not available for this character.", 0 end
-            return transfer(who, to, amountOf(a))
-        end },
-    { text = "HISTORY", done = "", amounts = {}, isHistory = true,
-        run = function(_who, _a) return nil, 0 end },
-}
+local DEPOSIT_CASH: Action = { text = "CASH TO ACCOUNT", done = "Deposited %s.", amounts = AMOUNTS_CASH, accent = "cash", run = function(who, a)
+    return deposit(who, WALLET, amountOf(a)) end }
+local WITHDRAW_CASH: Action = { text = "ACCOUNT TO CASH", done = "Withdrew %s.", amounts = AMOUNTS_CASH, accent = "cash", run = function(who, a)
+    return withdraw(who, WALLET, amountOf(a), walletRoom()) end }
+local FROM_BUCKME: Action = { text = "BUCKME TO ACCOUNT", done = "Moved %s from BuckMe.", amounts = AMOUNTS_BUCKME, accent = "buckme", run = function(who, a)
+    return deposit(who, BANK, amountOf(a)) end }
+local TO_BUCKME: Action = { text = "ACCOUNT TO BUCKME", done = "Moved %s to BuckMe.", amounts = AMOUNTS_BUCKME, accent = "buckme", showsLimit = true, showsRoom = true, run = function(who, a)
+    return withdraw(who, BANK, amountOf(a), buckmeRoom()) end }
+local SEND: Action = { text = "SEND", done = "Sent %s.", amounts = AMOUNTS_SEND,
+    label = function(who) return "SEND TO " .. string.upper(NAMES[otherOf(who) or ""] or "?") end,
+    doneFor = function(who) return "Sent %s to " .. (NAMES[otherOf(who) or ""] or "?") .. "." end,
+    -- Only once the other character has been played in this save (so not while the
+    -- story hasn't introduced them yet, for example Lucia in prison at the start)
+    only = function(who)
+        local to = otherOf(who)
+        return to ~= nil and accounts[to] ~= nil
+    end,
+    run = function(who, a)
+        local to = otherOf(who)
+        if to == nil then return "Not available for this character.", 0 end
+        return transfer(who, to, amountOf(a))
+    end }
+local HISTORY: Action = { text = "HISTORY", done = "", amounts = {}, isHistory = true,
+    run = function(_who, _a) return nil, 0 end }
+
+-- QUICK: one press, everything that fits (BuckMe keeps $1, the pocket holds $20,000,
+-- BuckMe stops at its limit). The list stays open, the result shows on the panel.
+local DEPOSIT_ALL_CASH: Action = { text = "DEPOSIT ALL CASH", done = "Deposited %s.", amounts = {}, instant = true, accent = "cash",
+    run = function(who, _a) return deposit(who, WALLET, amountOf(ALL)) end }
+local DEPOSIT_ALL_BUCKME: Action = { text = "DEPOSIT ALL BUCKME", done = "Moved %s from BuckMe.", amounts = {}, instant = true, accent = "buckme",
+    run = function(who, _a) return deposit(who, BANK, amountOf(ALL)) end }
+local FILL_POCKET: Action = { text = "FILL POCKET", done = "Withdrew %s.", amounts = {}, instant = true, accent = "cash",
+    run = function(who, _a) return withdraw(who, WALLET, amountOf(ALL), walletRoom()) end }
+local FILL_BUCKME: Action = { text = "FILL BUCKME", done = "Moved %s to BuckMe.", amounts = {}, instant = true, accent = "buckme",
+    showsLimit = true, showsRoom = true,
+    run = function(who, _a) return withdraw(who, BANK, amountOf(ALL), buckmeRoom()) end }
 
 -- BUCKME LIMIT: pick the story's limit for this save, or AUTOMATIC.
 local AUTO = -2
@@ -607,7 +621,7 @@ local function pickLimit(limit: number): (string?, number, ...string)
     end
     return nil, 0, "BuckMe limit set to " .. money(chosenLimit) .. "."
 end
-table.insert(ACTIONS, {
+local BUCKME_LIMIT_PICK: Action = {
     text = "BUCKME LIMIT", done = "", amounts = TIER_ROWS, showsLimit = true,
     rowLabel = function(a)
         if a == AUTO then return "AUTOMATIC" end
@@ -616,21 +630,35 @@ table.insert(ACTIONS, {
     -- not needed when the game itself says how much fits (VISE 0.9.1)
     only = function(_who) return BUCKME_LIMIT <= 0 and gameBankRoom() == nil end,
     run = function(_who, a) return pickLimit(a) end,
-})
+}
 
--- The actions shown to this character, in menu order.
-local function actionsFor(who: string): { Action }
-    local list = {}
-    for _, a in ACTIONS do
-        if a.only == nil or a.only(who) then table.insert(list, a) end
+-- The first list: a few headings, each opening its own short list (then BACK).
+type Group = { text: string, accent: string?, items: { Action } }
+local GROUPS: { Group } = {
+    { text = "QUICK", items = { DEPOSIT_ALL_CASH, DEPOSIT_ALL_BUCKME, FILL_POCKET, FILL_BUCKME } },
+    { text = "CASH AND BUCKME", items = { DEPOSIT_CASH, WITHDRAW_CASH, FROM_BUCKME, TO_BUCKME } },
+    { text = "ACCOUNT", items = { SEND, HISTORY, BUCKME_LIMIT_PICK } },
+}
+
+-- The headings and actions shown to this character, in menu order (empty headings left out).
+local function groupsFor(who: string): { Group }
+    local list: { Group } = {}
+    for _, g in GROUPS do
+        local items: { Action } = {}
+        for _, a in g.items do
+            if a.only == nil or a.only(who) then table.insert(items, a) end
+        end
+        if #items > 0 then table.insert(list, { text = g.text, accent = g.accent, items = items }) end
     end
     return list
 end
 
--- The open menu. action == nil: main menu; otherwise an amount list.
+-- The open menu. group == nil: the headings; group but no action: that heading's list;
+-- action: its amount list (or history).
 local menu: {
-    who: string, actions: { Action }, action: Action?, notice: string?, isError: boolean, noticeUntil: number, locked: boolean,
+    who: string, groups: { Group }, group: Group?, action: Action?, notice: string?, isError: boolean, noticeUntil: number, locked: boolean,
     pendingRow: number?, drawAt: number, -- switching: opens on this row at this time
+    backs: number, -- B presses during the switch pause, done before the next list opens
 }? = nil
 
 ------------------------------------------------------------------ row texts
@@ -738,7 +766,7 @@ local function refreshPanel()
         end
     end
     local name = NAMES[m.who]
-    local kind = m.action and m.action.accent
+    local kind = (m.action and m.action.accent) or (m.group and m.group.accent)
     local fields = {
         title = if name then name .. "'s Account" else "Leonida Account",
         value = money(accounts[m.who] or 0),
@@ -782,9 +810,14 @@ local function draw(highlight: number?)
         local past = historyLines(m.who, HISTORY_ROWS)
         if #past == 0 then table.insert(rows, { text = rowText("No transactions yet"), enabled = false }) end
         for _, line in past do table.insert(rows, { text = rowText(line), enabled = false }) end
-    elseif m.action == nil then
-        for _, a in m.actions do table.insert(rows, rowText(if a.label then a.label(m.who) else a.text)) end
+    elseif m.group == nil then
+        for _, g in m.groups do table.insert(rows, rowText(g.text)) end
         table.insert(rows, rowText("CLOSE"))
+    elseif m.action == nil then
+        -- stays open, so a QUICK action can be pressed again; others switch lists
+        for _, a in m.group.items do table.insert(rows, rowText(if a.label then a.label(m.who) else a.text)) end
+        table.insert(rows, rowText("BACK"))
+        stay = true
     else
         local label = m.action.rowLabel
         for _, a in m.action.amounts do
@@ -806,28 +839,77 @@ local function startMenu()
     local why = blocked()
     -- When locked, the reason stays on the panel until the menu closes
     menu = {
-        who = who, actions = actionsFor(who), action = nil, notice = why, isError = why ~= nil, noticeUntil = 0, locked = why ~= nil,
-        pendingRow = nil, drawAt = 0,
+        who = who, groups = groupsFor(who), group = nil, action = nil, notice = why, isError = why ~= nil, noticeUntil = 0, locked = why ~= nil,
+        pendingRow = nil, drawAt = 0, backs = 0,
     }
     refreshPanel()
     draw(1)
-end
-
--- Switches lists: the old one closes, the new one opens after a short pause.
-local function switchTo(action: Action?, row: number)
-    local m = menu
-    if m == nil then return end
-    ListMenu.close()
-    m.action = action
-    refreshPanel()
-    m.pendingRow = row
-    m.drawAt = vise.time.clock() + MENU_SWITCH_DELAY
 end
 
 local function closeMenu()
     ListMenu.close()
     menu = nil
     hidePanel()
+end
+
+-- B during the pause between two lists: no list is open to see it, so the mod
+-- watches the button itself, and each press goes one step back before the next
+-- list opens (quick B presses leave the bank quickly).
+local CANCEL_BUTTON = vise.joaat("INPUT_GAME_MENU_CANCEL")
+local cancelWasDown = false
+local function cancelDown(): boolean
+    local ok, down = pcall(N.call, "PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, CANCEL_BUTTON)
+    return ok and down == true
+end
+local function cancelPressed(): boolean
+    local down = cancelDown()
+    local pressed = down and not cancelWasDown
+    cancelWasDown = down
+    return pressed
+end
+
+-- Switches lists: the old one closes, the new one opens after a short pause.
+local function switchTo(group: Group?, action: Action?, row: number, delay: number?)
+    local m = menu
+    if m == nil then return end
+    ListMenu.close()
+    m.group = group
+    m.action = action
+    refreshPanel()
+    m.pendingRow = row
+    m.drawAt = vise.time.clock() + (delay or MENU_SWITCH_DELAY)
+    cancelWasDown = cancelDown() -- a B still held from the last list is no new press
+end
+
+-- One step back while no list is open: amounts -> the heading's list -> the
+-- headings -> closed. False when the bank closed.
+local function stepBack(m: any): boolean
+    if m.action and m.group then
+        m.pendingRow = table.find(m.group.items, m.action) or 1
+        m.action = nil
+    elseif m.group then
+        m.pendingRow = table.find(m.groups, m.group) or 1
+        m.group = nil
+    else
+        closeMenu()
+        return false
+    end
+    return true
+end
+
+
+-- Runs one transaction and shows its result (or why not) on the panel.
+local function runAction(m: any, action: Action, amount: number)
+    local why = blocked()
+    local moved, message = 0, nil
+    if why == nil then why, moved, message = action.run(m.who, amount) end
+    if why then
+        notify(why, true)
+    elseif message then
+        notify(message)
+    else
+        notify(string.format(if action.doneFor then action.doneFor(m.who) else action.done, money(moved)))
+    end
 end
 
 local function menuTick()
@@ -840,43 +922,57 @@ local function menuTick()
     end
     -- Pause over: open the new list
     if m.pendingRow then
+        if cancelPressed() then m.backs += 1 end
         if vise.time.clock() >= m.drawAt then
+            while m.backs > 0 do
+                m.backs -= 1
+                if not stepBack(m) then return end
+            end
             local nextRow = m.pendingRow
             m.pendingRow = nil
+            refreshPanel()
             draw(nextRow)
         end
         return
     end
     if event == nil or event == "blocked" then return end
     if m.locked then closeMenu() return end
-    if m.action == nil then
-        if event == "back" or (event == "picked" and row == #m.actions + 1) then
+    local group = m.group
+    if group == nil then
+        -- the headings: A opens one, CLOSE or B closes the bank
+        if event == "back" or (event == "picked" and row == #m.groups + 1) then
             closeMenu()
-        elseif event == "picked" and row and m.actions[row] then
+        elseif event == "picked" and row and m.groups[row] then
             notify(nil)
-            switchTo(m.actions[row], 1)
+            switchTo(m.groups[row], nil, 1)
+        end
+    elseif m.action == nil then
+        -- a heading's list: BACK or B goes back to the headings
+        local backRow = table.find(m.groups, group) or 1
+        local action = if event == "picked" and row then group.items[row] else nil
+        if action == nil then
+            notify(nil)
+            switchTo(nil, nil, backRow, if event == "back" then MENU_BACK_DELAY else nil)
+        elseif action.instant then
+            -- QUICK: done right away, the list stays open
+            runAction(m, action, ALL)
+            refreshPanel()
+        else
+            notify(nil)
+            switchTo(group, action, 1)
         end
     else
         local action = m.action
+        local backRow = table.find(group.items, action) or 1
         if action.isHistory then
-            -- BACK (row 1) or B: back to the main menu. Greyed rows report "blocked" (ignored above).
-            switchTo(nil, table.find(m.actions, action) or 1)
+            -- BACK (row 1) or B: back to the heading's list. Greyed rows report "blocked" (ignored above).
+            switchTo(group, nil, backRow, if event == "back" then MENU_BACK_DELAY else nil)
         elseif event == "picked" and row and action.amounts[row] then
             -- The list stays open; the result shows on the panel, the balance on its right
-            local why = blocked()
-            local moved, message = 0, nil
-            if why == nil then why, moved, message = action.run(m.who, action.amounts[row]) end
-            if why then
-                notify(why, true)
-            elseif message then
-                notify(message)
-            else
-                notify(string.format(if action.doneFor then action.doneFor(m.who) else action.done, money(moved)))
-            end
-        else -- B / back: the list closed, go back to the main menu
-            local index = table.find(m.actions, action) or 1
+            runAction(m, action, action.amounts[row])
+        else -- B / back: the list closed, go back to the heading's list
             notify(nil)
-            switchTo(nil, index)
+            switchTo(group, nil, backRow, MENU_BACK_DELAY)
         end
     end
 end
