@@ -1,5 +1,5 @@
 --!strict
--- Leonida Account v0.4.4 - banking at the bank teller's counter.
+-- Leonida Account v0.4.5 - banking at the bank teller's counter.
 -- Jason and Lucia each have their own account; balances live inside the story save.
 -- Walk up to a bank teller and the game's own prompt shows: [F] BANK ACCOUNT.
 -- Pressing it opens the game's list menu; a panel under your money (top right) shows
@@ -31,7 +31,7 @@ local TELLER_RANGE = 2.6     -- metres to the teller (behind the counter)
 local PROMPT_HEIGHT = -0.2
 local NOTICE_SECONDS = 3     -- seconds a result or error stays on the panel
 local HISTORY_ROWS = 10      -- transactions shown in the HISTORY list
-local VERSION = "0.4.4"
+local VERSION = "0.4.5"
 local ACCENT_CASH = { 46, 204, 113, 1 }    -- panel stripe in the cash lists (r, g, b, a)
 local ACCENT_BUCKME = { 160, 110, 235, 1 } -- ... and in the BuckMe lists
 local HINT_SECONDS = 6       -- seconds a small notice stays up (one at a time, in turn)
@@ -142,7 +142,11 @@ end
 -- Late payments to check again: when VISE reports success but the balance hasn't changed
 -- yet, the balance is read again a few seconds later and anything odd goes to vise.log.
 local LATE_CHECK_SECONDS = 3
-local lateChecks: { { bucket: number, expect: number, delta: number, at: number } } = {}
+local lateChecks: { { bucket: number, expect: number, delta: number, at: number, who: string? } } = {}
+-- Set further down (the account and its save): gives money that never reached the game
+-- back to the account.
+local giveBack: ((who: string, amount: number, bucket: number) -> ())? = nil
+local pendingNotice: string? = nil -- shown on the panel (or as a notice) on the next tick
 
 local function checkLatePayments()
     if #lateChecks == 0 then return end
@@ -157,6 +161,12 @@ local function checkLatePayments()
             elseif (c.delta > 0 and v < c.expect) or (c.delta < 0 and v > c.expect) then
                 vise.log(string.format("[leonida] WARNING late check: payment of %d did not land (bucket %08X, expected %d, now %d). Please report this with vise.log.",
                     c.delta, c.bucket, c.expect, v))
+                -- Money from the account that never reached the game goes back on the account
+                local missing = math.min(c.expect - v, c.delta)
+                local give = giveBack
+                if c.who and c.delta > 0 and missing > 0 and give then
+                    give(c.who, missing, c.bucket)
+                end
             else
                 vise.log(string.format("[leonida] late check ok (bucket %08X, now %d)", c.bucket, v))
             end
@@ -168,7 +178,7 @@ end
 -- again afterwards. If it doesn't look changed yet but VISE reported success, VISE is
 -- trusted (cash into an empty $0 pocket lands a moment later) and the balance is checked
 -- again a few seconds later. Second result: why nothing moved ("unreadable" or "refused").
-local function book(bucket: number, delta: number): (number, string?)
+local function book(bucket: number, delta: number, who: string?): (number, string?)
     local before = balance(bucket)
     if before == nil then
         vise.log(string.format("[leonida] balance unreadable (bucket %08X)", bucket))
@@ -189,7 +199,7 @@ local function book(bucket: number, delta: number): (number, string?)
         vise.log(string.format("[leonida] balance not changed yet, trusting VISE's answer (bucket %08X, asked %d, answer %s)",
             bucket, delta, tostring(answer)))
         table.insert(lateChecks, { bucket = bucket, expect = before + delta, delta = delta,
-            at = vise.time.clock() + LATE_CHECK_SECONDS })
+            at = vise.time.clock() + LATE_CHECK_SECONDS, who = who })
         return delta, nil
     end
     vise.log(string.format("[leonida] asked %d, really %d (bucket %08X, before %d, after %d, answer %s)",
@@ -197,9 +207,11 @@ local function book(bucket: number, delta: number): (number, string?)
     return moved, if moved == 0 then "refused" else nil
 end
 
--- BuckMe through the game's own transaction (VISE 0.9.1 and newer): the game says how much
--- more BuckMe holds and puts in only what fits, so no limit has to be guessed. With an
--- older VISE (or if the game refuses it) the mod uses its own limit (BUCKME LIMIT) instead.
+-- BuckMe room from the game (VISE 0.9.1 and newer): the game says how much more BuckMe
+-- holds, so no limit has to be guessed. With an older VISE (or if the game refuses it)
+-- the mod uses its own limit (BUCKME LIMIT) instead. The money itself is booked like cash
+-- (and checked): the game's own BuckMe payment (VISE::_BANK_CREDIT) can report success and
+-- then hold the money back (0.4.4 lost money that way), so the mod doesn't use it.
 local bankNative = true -- false once VISE says it doesn't have it (until the game restarts)
 local function bankNativeCall(name: string, sig: string, ...: any): number?
     if not bankNative then return nil end
@@ -215,11 +227,6 @@ end
 -- How much more BuckMe holds, as the game says (nil: not known this way).
 local function gameBankRoom(): number?
     return bankNativeCall("VISE::_BANK_ROOM", "->i64")
-end
--- Puts up to amount into BuckMe; returns how much went in (nil: couldn't ask the game).
-local function gameBankCredit(amount: number): number?
-    if amount < 1 then return 0 end
-    return bankNativeCall("VISE::_BANK_CREDIT", "i64->i64", math.floor(amount))
 end
 
 ------------------------------------------------------------------ accounts (in the save)
@@ -466,6 +473,18 @@ local function deposit(who: string, bucket: number, amount: number): (string?, n
     return nil, taken
 end
 
+-- Money that left the account but never showed up in the game (checked a few seconds
+-- later) goes back on the account, with a notice.
+giveBack = function(who: string, amount: number, bucket: number)
+    accounts[who] = (accounts[who] or 0) + amount
+    saveOrRetry("give back " .. tostring(amount))
+    addHistory(who, if bucket == WALLET then "D" else "F", amount)
+    local where = if bucket == WALLET then "your pocket" else "BuckMe"
+    vise.log(string.format("[leonida] %s didn't reach %s: back on the account, now %s",
+        money(amount), where, money(accounts[who] or 0)))
+    pendingNotice = string.format("%s didn't reach %s. It is back in your account.", money(amount), where)
+end
+
 -- From the account into the game: take it off the account and save first, then book it
 -- in the game. If the game books less, only the part that didn't go through comes back.
 local function withdraw(who: string, bucket: number, amount: number, room: number): (string?, number)
@@ -484,16 +503,7 @@ local function withdraw(who: string, bucket: number, amount: number, room: numbe
         accounts[who] = old
         return MSG_SAVE, 0
     end
-    local moved, reason
-    local credited = if bucket == BANK then gameBankCredit(amount) else nil
-    if credited ~= nil then
-        moved, reason = credited, if credited == 0 then "full" else nil
-        if credited ~= amount then
-            vise.log(string.format("[leonida] BuckMe took %s of %s (the game's limit)", money(credited), money(amount)))
-        end
-    else
-        moved, reason = book(bucket, amount)
-    end
+    local moved, reason = book(bucket, amount, who)
     local given = math.clamp(moved, 0, amount)
     if given < amount then
         -- The part that didn't reach the game goes back on the account. This save must not
@@ -1499,6 +1509,16 @@ vise.on_tick(function(_dt: number)
     menuTick()
     linkTick()
     checkLatePayments()
+    if pendingNotice then
+        local text = pendingNotice
+        pendingNotice = nil
+        if menu then
+            notify(text, true)
+            refreshPanel()
+        else
+            showHint(text)
+        end
+    end
     local clockNow = vise.time.clock()
     if unsaved and ready and clockNow >= nextSaveRetry then
         nextSaveRetry = clockNow + 1

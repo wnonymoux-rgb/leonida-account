@@ -1,10 +1,10 @@
-# Leonida Account 0.4.4
+# Leonida Account 0.4.5
 
 **A personal bank account for Jason and Lucia, at the bank teller's counter.**
 
 | | |
 |---|---|
-| **Version** | 0.4.4 |
+| **Version** | 0.4.5 |
 | **Game** | GTA VI 1.0.2.1, offline story mode |
 | **Tested on** | VODKA port (AmericasLauncher), VISE 0.9.1, Vice Living 1.13, keyboard and Xbox controller |
 | **Needs** | VISE 0.8.0 or newer, with its `scripts\lib` files (0.9.1 or newer recommended) |
@@ -57,7 +57,7 @@ The game limits how much money you can hold: $20,000 in your pocket, and a BuckM
 1. Copy `scripts\leonida_account.luau` into your game's `scripts` folder.
 2. Copy `scripts\lib\leonida_list_menu.luau` into your game's `scripts\lib` folder.
 3. Copy the `scripts\leonida_account` folder (the pictures for the map signs and the map row) into your game's `scripts` folder.
-4. Start the game. Your `vise.log` should show `[leonida] Leonida Account 0.4.4 loaded`.
+4. Start the game. Your `vise.log` should show `[leonida] Leonida Account 0.4.5 loaded`.
 5. Walk up to a bank teller.
 
 Updating from 0.3.0: copy the files over the old ones. Your balances stay. If Vice Living's installer had added its link block to your old `leonida_account.luau`, the new file replaces it: 0.4.0 answers Vice Living by itself, and Vice Living's installer leaves it alone.
@@ -109,6 +109,9 @@ Works with Vice Living 1.13 or newer (see *With Vice Living*), but doesn't need 
 - Menus look mixed up after switching: set `MENU_SWITCH_DELAY = 0.25` (or `0.4`).
 
 ## Changes
+
+### 0.4.5
+- Fix: **ACCOUNT TO BUCKME (and FILL BUCKME) could lose money.** The game's own BuckMe payment could report success and then hold the money back, so it left the account but never showed up in BuckMe. The mod now books BuckMe like cash and checks it: money that doesn't show up in BuckMe (or your pocket) within a few seconds goes back on your account, with a notice. The game's BuckMe limit is still used.
 
 ### 0.4.4
 - New: **the teller menu is grouped** under three headings (QUICK, CASH AND BUCKME, ACCOUNT), so it no longer opens as one long list. B goes back one step.
