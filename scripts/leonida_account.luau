@@ -1,11 +1,13 @@
 --!strict
--- Leonida Account v0.3.0 - banking at the bank teller's counter.
+-- Leonida Account v0.4.0 - banking at the bank teller's counter.
 -- Jason and Lucia each have their own account; balances live inside the story save.
 -- Walk up to a bank teller and the game's own prompt shows: [F] BANK ACCOUNT.
 -- Pressing it opens the game's list menu; a panel under your money (top right) shows
 -- the balance and each transaction's result (VISE's ui_kit; it doesn't take controls).
 -- Needs: scripts\lib\leonida_list_menu.luau (comes with this mod),
 -- scripts\lib\prompt_helpers.luau and scripts\lib\ui_kit*.luau (come with VISE).
+-- With Vice Living 1.13 or newer (optional): its purchases can be paid from the account
+-- and business income BuckMe can't hold goes into it (see "link" below).
 -- MIT License, see LICENSE.
 --
 -- Troubleshooting: CTRL + ALT + K writes the people nearby to vise.log.
@@ -29,34 +31,35 @@ local TELLER_RANGE = 2.6     -- metres to the teller (behind the counter)
 local PROMPT_HEIGHT = -0.2
 local NOTICE_SECONDS = 3     -- seconds a result or error stays on the panel
 local HISTORY_ROWS = 10      -- transactions shown in the HISTORY list
-local VERSION = "0.3.0"
+local VERSION = "0.4.0"
 local ACCENT_CASH = { 46, 204, 113, 1 }    -- panel stripe in the cash lists (r, g, b, a)
 local ACCENT_BUCKME = { 160, 110, 235, 1 } -- ... and in the BuckMe lists
 local HINT_SECONDS = 6       -- seconds a small notice stays up (one at a time, in turn)
 -- Bank branches: a bank sign on the map for each, and near one with no teller inside
 -- (closed, or no counter) a small notice says to try another branch.
--- bank(x, y, z, name, metres): the door, as CTRL + ALT + K logs it there; z 0 = the
--- height is not known (only x and y count).
+-- bank(x, y, z, name, metres, area, closedEarly): the door, as CTRL + ALT + K logs it
+-- there; z 0 = the height is not known (only x and y count). closedEarly: no teller in
+-- the first chapter (the GPS doesn't send you there until you've seen a teller inside).
 -- Bank list: "GTA VI Landmarks Data" (CC BY 4.0) by gtadb.org and contributors,
 -- https://map.gtadb.org, as listed by Kerosene; every door checked in game (GTA VI
 -- 1.0.2.1, chapter 1 save). Add more the same way.
-type Bank = { x: number, y: number, z: number, name: string, range: number }
-local function bank(x: number, y: number, z: number, name: string, range: number): Bank
-    return { x = x, y = y, z = z, name = name, range = range }
+type Bank = { x: number, y: number, z: number, name: string, range: number, area: string, closedEarly: boolean }
+local function bank(x: number, y: number, z: number, name: string, range: number, area: string, closedEarly: boolean?): Bank
+    return { x = x, y = y, z = z, name = name, range = range, area = area, closedEarly = closedEarly == true }
 end
 local BANKS: { Bank } = {
-    bank(-2688.4, -6149.6, 4.9, "Fleeca", 6), -- Key Lento (no teller early in the story)
-    bank(-2235.1, -3262.1, 10.4, "Payline Loans", 10), -- Hamlet (MoneyShift)
-    bank(1680.7, 57.7, 3.2, "Fleeca", 10), -- Ocean Beach
-    bank(1501.0, 1812.7, 5.9, "Fleeca", 10), -- Vice Beach, SW 4th St
-    bank(-942.6, -1102.9, 2.7, "Fleeca", 10), -- Tequesta
-    bank(1747.4, 1315.1, 3.9, "Lombank", 10), -- Ocean Beach
-    bank(1652.0, 32.3, 3.2, "Lombank", 10), -- Vice Beach
-    bank(-1134.9, -1452.4, 3.0, "Lombank", 10), -- Tequesta
-    bank(1712.4, 1347.6, 3.7, "Leonida National Bank", 10), -- Ocean Beach (no teller early)
-    bank(-543.2, -293.6, 3.2, "Leonida National Bank", 10), -- Downtown Vice City (no teller early)
-    bank(-6934.2, 269.9, 14.3, "Gibson Brothers Bank", 10), -- Capri
-    bank(-1392.9, 2803.7, 10.8, "Druthers State Bank", 10), -- Belville
+    bank(-2688.4, -6149.6, 4.9, "Fleeca", 6, "Key Lento", true),
+    bank(-2235.1, -3262.1, 10.4, "Payline Loans", 10, "Hamlet"), -- MoneyShift
+    bank(1680.7, 57.7, 3.2, "Fleeca", 10, "Ocean Beach"),
+    bank(1501.0, 1812.7, 5.9, "Fleeca", 10, "Vice Beach"), -- SW 4th St
+    bank(-942.6, -1102.9, 2.7, "Fleeca", 10, "Tequesta"),
+    bank(1747.4, 1315.1, 3.9, "Lombank", 10, "Ocean Beach"),
+    bank(1652.0, 32.3, 3.2, "Lombank", 10, "Vice Beach"),
+    bank(-1134.9, -1452.4, 3.0, "Lombank", 10, "Tequesta"),
+    bank(1712.4, 1347.6, 3.7, "Leonida National Bank", 10, "Ocean Beach", true),
+    bank(-543.2, -293.6, 3.2, "Leonida National Bank", 10, "Downtown Vice City", true),
+    bank(-6934.2, 269.9, 14.3, "Gibson Brothers Bank", 10, "Capri"),
+    bank(-1392.9, 2803.7, 10.8, "Druthers State Bank", 10, "Belville"),
 }
 local SHOW_BANKS_ON_MAP = true   -- false: no bank signs on the map
 local BANK_MARK_COLOR = 0x1B1C1E  -- the $ on the sign: dark, as on the game's shop signs
@@ -65,6 +68,11 @@ local TELLER_FROM_DOOR = 20      -- metres from the door: a teller nearer means 
 local CLOSED_HINT_DELAY = 1      -- seconds near the door before the notice
 local CLOSED_HINT_GAP = 45       -- seconds at least between two notices
 local CLOSED_HINT_CAR_SPEED = 2.8 -- in a car only below this (metres a second, about 10 km/h)
+-- With the no-teller notice, the map waypoint (and its GPS route) goes on the nearest
+-- branch that has a teller (as far as the mod knows). It is taken off when you get there,
+-- or after GPS_MINUTES, unless you have put your own waypoint somewhere else meanwhile.
+local GPS_TO_OPEN_BANK = true    -- false: no waypoint, only the notice
+local GPS_MINUTES = 10
 -- Pause (seconds) between closing one list and opening the next, so the game has
 -- time to take the old list down. If menus ever look mixed up, try 0.4.
 local MENU_SWITCH_DELAY = 0.25
@@ -183,6 +191,31 @@ local function book(bucket: number, delta: number): (number, string?)
     vise.log(string.format("[leonida] asked %d, really %d (bucket %08X, before %d, after %d, answer %s)",
         delta, moved, bucket, before, after, tostring(answer)))
     return moved, if moved == 0 then "refused" else nil
+end
+
+-- BuckMe through the game's own transaction (VISE 0.9.1 and newer): the game says how much
+-- more BuckMe holds and puts in only what fits, so no limit has to be guessed. With an
+-- older VISE (or if the game refuses it) the mod uses its own limit (BUCKME LIMIT) instead.
+local bankNative = true -- false once VISE says it doesn't have it (until the game restarts)
+local function bankNativeCall(name: string, sig: string, ...: any): number?
+    if not bankNative then return nil end
+    local ok, v = pcall(N.call, name, sig, ...)
+    if not ok then
+        bankNative = false
+        vise.log("[leonida] " .. name .. " not available (VISE 0.9.1 or newer has it), using the BuckMe limit instead: " .. tostring(v))
+        return nil
+    end
+    if type(v) ~= "number" or v < 0 then return nil end
+    return v
+end
+-- How much more BuckMe holds, as the game says (nil: not known this way).
+local function gameBankRoom(): number?
+    return bankNativeCall("VISE::_BANK_ROOM", "->i64")
+end
+-- Puts up to amount into BuckMe; returns how much went in (nil: couldn't ask the game).
+local function gameBankCredit(amount: number): number?
+    if amount < 1 then return 0 end
+    return bankNativeCall("VISE::_BANK_CREDIT", "i64->i64", math.floor(amount))
 end
 
 ------------------------------------------------------------------ accounts (in the save)
@@ -331,7 +364,8 @@ local function longWho(code: string): string
     return code
 end
 
--- kind: D cash in, W cash out, F from BuckMe, B to BuckMe, S sent, R received
+-- kind: D cash in, W cash out, F from BuckMe, B to BuckMe, S sent, R received,
+-- P paid to Vice Living, I income from Vice Living (V: paid, from a 0.4.0 trial build)
 local function addHistory(who: string, kind: string, amount: number, other: string?)
     if amount <= 0 then return end
     local entry = shortWho(who) .. "." .. kind .. "." .. tostring(math.floor(amount))
@@ -356,7 +390,7 @@ local function historyLines(who: string, count: number): { string }
                 elseif kind == "B" then "To BuckMe -" .. a
                 elseif kind == "S" then "Sent to " .. otherName .. " -" .. a
                 elseif kind == "R" then "From " .. otherName .. " +" .. a
-                elseif kind == "P" then "Vice Living -" .. a
+                elseif kind == "P" or kind == "V" then "Vice Living -" .. a
                 elseif kind == "I" then "Vice Living +" .. a
                 else a
             table.insert(out, line)
@@ -389,7 +423,9 @@ local MSG_SAVE = "Couldn't write to your save. Nothing moved."
 local MSG_BUCKME_EMPTY = "Your BuckMe is empty or not open yet."
 
 local function bookError(reason: string?): string
-    return if reason == "unreadable" then MSG_UNREADABLE else MSG_REFUSED
+    return if reason == "unreadable" then MSG_UNREADABLE
+        elseif reason == "full" then "BuckMe limit reached."
+        else MSG_REFUSED
 end
 
 -- From the game into the account: take it from the game first, then write the save;
@@ -444,7 +480,16 @@ local function withdraw(who: string, bucket: number, amount: number, room: numbe
         accounts[who] = old
         return MSG_SAVE, 0
     end
-    local moved, reason = book(bucket, amount)
+    local moved, reason
+    local credited = if bucket == BANK then gameBankCredit(amount) else nil
+    if credited ~= nil then
+        moved, reason = credited, if credited == 0 then "full" else nil
+        if credited ~= amount then
+            vise.log(string.format("[leonida] BuckMe took %s of %s (the game's limit)", money(credited), money(amount)))
+        end
+    else
+        moved, reason = book(bucket, amount)
+    end
     local given = math.clamp(moved, 0, amount)
     if given < amount then
         -- The part that didn't reach the game goes back on the account. This save must not
@@ -508,6 +553,8 @@ end
 local function buckmeRoom(): number
     local bank = balance(BANK)
     learnLimit(bank)
+    local room = gameBankRoom()
+    if room ~= nil then return room end
     local limit = buckmeLimit()
     return limit - (bank or limit)
 end
@@ -565,7 +612,8 @@ table.insert(ACTIONS, {
         if a == AUTO then return "AUTOMATIC" end
         return money(a) .. " - CHAPTER " .. tostring(table.find(BUCKME_TIERS, a) or "?")
     end,
-    only = function(_who) return BUCKME_LIMIT <= 0 end,
+    -- not needed when the game itself says how much fits (VISE 0.9.1)
+    only = function(_who) return BUCKME_LIMIT <= 0 and gameBankRoom() == nil end,
     run = function(_who, a) return pickLimit(a) end,
 })
 
@@ -679,10 +727,14 @@ local function refreshPanel()
         if m.action.showsRoom then
             table.insert(lines, "Room left: " .. money(math.max(0, buckmeRoom())))
         end
-        local how = if BUCKME_LIMIT > 0 then "set in the file"
-            elseif chosenLimit then "picked by you" else "automatic"
-        table.insert(lines, { "BuckMe limit: " .. money(buckmeLimit()), UI.look.colors.footer })
-        table.insert(lines, { "(" .. how .. ")", UI.look.colors.footer })
+        if gameBankRoom() ~= nil then
+            table.insert(lines, { "(the game's own BuckMe limit)", UI.look.colors.footer })
+        else
+            local how = if BUCKME_LIMIT > 0 then "set in the file"
+                elseif chosenLimit then "picked by you" else "automatic"
+            table.insert(lines, { "BuckMe limit: " .. money(buckmeLimit()), UI.look.colors.footer })
+            table.insert(lines, { "(" .. how .. ")", UI.look.colors.footer })
+        end
     end
     local name = NAMES[m.who]
     local kind = m.action and m.action.accent
@@ -968,12 +1020,78 @@ end
 local closedNearSince: number? = nil
 local closedArmed = true -- false after a notice (or an open branch) until the player leaves
 local nextClosedHint = 0
+-- Branches known to have no teller now (this session): the ones closed early in the story,
+-- and any where the notice came up. Seeing a teller at one takes it off the list.
+local noTeller: { [Bank]: boolean } = {}
+local function resetNoTeller()
+    table.clear(noTeller)
+    for _, b in BANKS do
+        if b.closedEarly then noTeller[b] = true end
+    end
+end
+resetNoTeller()
+
+-- The waypoint on a branch with a teller (one at a time). It is the game's own map waypoint
+-- (the one you set on the pause map), so it shows a GPS route like yours does.
+local route: { bank: Bank, untilAt: number }? = nil
+-- true while the waypoint is still the one we set (you haven't moved it).
+local function waypointIsOurs(b: Bank): boolean
+    if call("MAP::IS_WAYPOINT_ACTIVE", "->b") ~= true then return false end
+    local wx, wy = call("MAP::_GET_WAYPOINT_COORDS", "->v3")
+    if type(wx) ~= "number" or type(wy) ~= "number" then return false end
+    return math.sqrt((wx - b.x) ^ 2 + (wy - b.y) ^ 2) < 5
+end
+local function stopRoute()
+    local r = route
+    if r == nil then return end
+    route = nil
+    if waypointIsOurs(r.bank) then pcall(N.call, "MAP::SET_WAYPOINT_OFF", "->") end
+end
+local function startRoute(b: Bank, now: number): boolean
+    stopRoute()
+    -- three separate numbers and a flag (not a packed position), see VISE's notes on 1.0.2.1
+    local ok, why = pcall(N.call, "HUD::_SET_NEW_WAYPOINT_AT_COORD", "f32,f32,f32,i32->", b.x, b.y, b.z, 0)
+    if not ok then
+        vise.log("[leonida] waypoint not set, notices only from now on: " .. tostring(why))
+        GPS_TO_OPEN_BANK = false
+        return false
+    end
+    route = { bank = b, untilAt = now + GPS_MINUTES * 60 }
+    return true
+end
+-- The nearest branch not known to be without a teller (not the one you are at).
+local function nearestOpenBank(x: number, y: number, except: Bank): (Bank?, number)
+    local best, bestDist = nil, math.huge
+    for _, b in BANKS do
+        if b ~= except and not noTeller[b] then
+            local d = math.sqrt((b.x - x) ^ 2 + (b.y - y) ^ 2)
+            if d < bestDist then best, bestDist = b, d end
+        end
+    end
+    return best, bestDist
+end
+local function distanceText(m: number): string
+    if m < 1000 then return tostring(math.floor(m / 10 + 0.5) * 10) .. " m" end
+    return string.format("%.1f km", m / 1000)
+end
+-- Every scan: the waypoint goes once you are at that branch, or after GPS_MINUTES.
+local function routeTick(now: number, x: number?, y: number?)
+    local r = route
+    if r == nil then return end
+    if now >= r.untilAt then return stopRoute() end
+    if x and y and math.sqrt((r.bank.x - x) ^ 2 + (r.bank.y - y) ^ 2) <= r.bank.range then
+        vise.log("[leonida] waypoint done: at " .. r.bank.name .. ", " .. r.bank.area)
+        stopRoute()
+    end
+end
+
 local function checkClosedBranch(now: number)
     if not ready then return end
     local ped = me()
     if ped == nil then return end
     local x, y, z = call("ENTITY::GET_ENTITY_COORDS", "h,b->v3", ped, false)
     if type(x) ~= "number" or type(y) ~= "number" or type(z) ~= "number" then return end
+    routeTick(now, x, y)
     local near: Bank? = nil
     for _, b in BANKS do
         local d = math.sqrt((b.x - x) ^ 2 + (b.y - y) ^ 2)
@@ -999,11 +1117,30 @@ local function checkClosedBranch(now: number)
     -- Measured from the door, so an open bank next door doesn't count.
     local door = near :: Bank
     local tellerNear, d = nearestTeller(ped, door.x, door.y, if door.z ~= 0 then door.z else z)
-    if tellerNear ~= nil and d < TELLER_FROM_DOOR then return end
+    if tellerNear ~= nil and d < TELLER_FROM_DOOR then
+        if noTeller[door] then
+            noTeller[door] = nil
+            vise.log("[leonida] teller seen at " .. door.name .. ", " .. door.area .. ": open now")
+        end
+        return
+    end
+    noTeller[door] = true
     if call("VISE::_IS_MISSION_ACTIVE", "->b") ~= false then return end
-    showHint("No bank teller here right now. Try another bank branch.")
     nextClosedHint = now + CLOSED_HINT_GAP
-    vise.log(string.format("[leonida] no-teller notice at %s (%.1f, %.1f)", (near :: Bank).name, x, y))
+    local other, far = nearestOpenBank(x, y, door)
+    local routed = false
+    if other and GPS_TO_OPEN_BANK then routed = startRoute(other, now) end
+    if other and routed then
+        showHint("No bank teller here right now. Waypoint set to " .. other.name .. ", " .. other.area
+            .. " (" .. distanceText(far) .. ").")
+    elseif other then
+        showHint("No bank teller here right now. Nearest branch: " .. other.name .. ", " .. other.area
+            .. " (" .. distanceText(far) .. ").")
+    else
+        showHint("No bank teller here right now. Try another bank branch.")
+    end
+    vise.log(string.format("[leonida] no-teller notice at %s, %s (%.1f, %.1f)%s", door.name, door.area, x, y,
+        if other then (if routed then ", waypoint to " else ", nearest ") .. other.name .. ", " .. other.area else ""))
 end
 
 -- Bank signs on the map (the game's own bank icon), through VISE's game UI library.
@@ -1096,38 +1233,37 @@ local function placeBankBlips()
         .. (if bankRow then " (row Leonida Banks" else " (no own row") .. ", " .. bankParent .. " look)")
 end
 
------------------------------------------------------------------- main loop
-vise.log("[leonida] Leonida Account " .. VERSION .. " loaded: BuckMe limit " .. (if BUCKME_LIMIT > 0 then money(BUCKME_LIMIT) else "automatic"))
-
--- When the script reloads or is removed, don't leave the menu on screen
-if type(vise.on_unload) == "function" then
-    pcall(vise.on_unload, function(_reason: string)
-        menu = nil
-        hidePanel()
-        hideHint()
-        if GameUI then pcall(GameUI.close_all) end
-    end)
-end
-
--- [vice-living-link 1] Leonida Account <-> other mods (Vice Living first), over vise.events. Inserted into
--- leonida_account.luau just before its vise.on_tick by Vice Living's installer (and offered upstream as a pull request).
--- Event handlers may not call natives or write the save, and a second vise.on_tick would replace the bank's own, so
--- requests are queued here and handled from the bank's tick (linkTick(), called after menuTick()).
---
--- Protocol 1, every field flat:
+------------------------------------------------------------------ link (Vice Living)
+-- [vice-living-link 1] Leonida Account <-> other mods (Vice Living first), over vise.events.
+-- By pictoe (Vice Living, pull request #1), with notices and log lines added.
+-- Other mods (Vice Living 1.13 and newer, through its ViceLivingLink.asi) use the account of
+-- the character being played, over VISE's event bus. Protocol 1 (by Vice Living), all
+-- fields flat:
 --   <- leonida_account.hello    { v = 1, from = "..." }                     answered with leonida_account.ready
 --   <- leonida_account.request  { v = 1, id = N, op = "balance"|"take"|"add", amount = N, note = "...", from = "..." }
 --   -> leonida_account.ready    { v = 1, who = "Jason", balance = N }
 --   -> leonida_account.reply    { v = 1, id = N, ok = bool, who = "Jason", amount = N, balance = N, error = "..." }
--- "take" is all or nothing. The account is the one of the character being played. Money in the game (cash, BuckMe)
--- is moved by the other mod, never here.
+-- "take" is all or nothing. Money in the game (cash, BuckMe) is moved by the other mod,
+-- never here. Event handlers may not call natives or write the save, so requests wait in a
+-- queue and are answered from the bank's own tick (linkTick).
+-- (Vice Living's installer leaves this block as it is: it differs from the one it ships.)
 local linkQueue: { any } = {}
-vise.events.on("leonida_account.hello", function(p: any)
-    if #linkQueue < 32 then table.insert(linkQueue, { hello = true }) end
-end)
-vise.events.on("leonida_account.request", function(p: any)
-    if type(p) == "table" and #linkQueue < 32 then table.insert(linkQueue, p) end
-end)
+do
+    local ok, why = pcall(function()
+        vise.events.on("leonida_account.hello", function(_p: any)
+            if #linkQueue < 32 then table.insert(linkQueue, { hello = true }) end
+        end)
+        vise.events.on("leonida_account.request", function(p: any)
+            if type(p) == "table" and #linkQueue < 32 then table.insert(linkQueue, p) end
+        end)
+    end)
+    if not ok then vise.log("[leonida] link to other mods unavailable: " .. tostring(why)) end
+end
+
+local function linkFrom(p: any): string
+    local from = if type(p.from) == "string" and p.from ~= "" then p.from else "Vice Living"
+    return from
+end
 
 local function linkTick()
     if #linkQueue == 0 then return end
@@ -1135,18 +1271,19 @@ local function linkTick()
     linkQueue = {}
     local who = if ready then whoAmI() else nil
     local name = if who then NAMES[who] else nil
-    local have = if name then accounts[who] or 0 else 0
     for _, p in q do
+        local have = if who and name then accounts[who] or 0 else 0
         if p.hello then
             if name then vise.events.emit("leonida_account.ready", { v = 1, who = name, balance = have }) end
         else
             local id, op = tonumber(p.id) or 0, tostring(p.op or "")
             local amount = math.floor(tonumber(p.amount) or 0)
             local function answer(ok: boolean, err: string?)
-                vise.events.emit("leonida_account.reply", { v = 1, id = id, ok = ok, who = name or "", amount = if ok then amount else 0,
-                    balance = if name then accounts[who] or 0 else 0, error = err or "" })
+                vise.events.emit("leonida_account.reply", { v = 1, id = id, ok = ok, who = name or "",
+                    amount = if ok then amount else 0,
+                    balance = if who and name then accounts[who] or 0 else 0, error = err or "" })
             end
-            if not name then
+            if who == nil or name == nil then
                 answer(false, if ready then "This character has no account." else "The bank is unavailable right now.")
             elseif op == "balance" then
                 amount = 0
@@ -1159,19 +1296,26 @@ local function linkTick()
                 else
                     accounts[who] = have - amount
                     if save() then
-                        have = accounts[who]
                         addHistory(who, "P", amount)
+                        local note = if type(p.note) == "string" and p.note ~= "" then p.note else "a purchase"
+                        vise.log(string.format("[leonida] link: %s paid %s to %s (%s), %s left", name, money(amount),
+                            linkFrom(p), note, money(accounts[who] or 0)))
+                        showHint(linkFrom(p) .. ": " .. money(amount) .. " paid from your account. Balance "
+                            .. money(accounts[who] or 0) .. ".")
                         answer(true)
                     else
                         accounts[who] = have
-                        answer(false, "Couldn't write to your save. Nothing moved.")
+                        answer(false, MSG_SAVE)
                     end
                 end
             elseif op == "add" then
-                -- the other mod has already let go of this money: kept even when the save fails now (saveOrRetry)
+                -- the other mod has already let go of this money: kept even if the save fails now
                 accounts[who] = have + amount
-                have = accounts[who]
-                addHistory(who, "I", amount)
+                addHistory(who, "I", amount) -- saves (and keeps trying)
+                vise.log(string.format("[leonida] link: %s got %s from %s, %s now", name, money(amount), linkFrom(p),
+                    money(accounts[who] or 0)))
+                showHint(linkFrom(p) .. ": " .. money(amount) .. " added to your account. Balance "
+                    .. money(accounts[who] or 0) .. ".")
                 answer(true)
             else
                 answer(false, "Unknown request.")
@@ -1180,6 +1324,21 @@ local function linkTick()
     end
 end
 -- [/vice-living-link]
+
+------------------------------------------------------------------ main loop
+vise.log("[leonida] Leonida Account " .. VERSION .. " loaded: BuckMe limit " .. (if BUCKME_LIMIT > 0 then money(BUCKME_LIMIT) else "automatic"))
+
+-- When the script reloads or is removed, don't leave the menu on screen
+if type(vise.on_unload) == "function" then
+    pcall(vise.on_unload, function(_reason: string)
+        menu = nil
+        hidePanel()
+        hideHint()
+        route = nil -- (no game calls while unloading)
+        if GameUI then pcall(GameUI.close_all) end
+    end)
+end
+
 vise.on_tick(function(_dt: number)
     local gen, payload, err = vise.gameui.save_get(SAVE_NAME)
     if type(gen) == "number" and gen ~= generation then
@@ -1189,6 +1348,9 @@ vise.on_tick(function(_dt: number)
         unsaved = false -- a newly loaded save replaces anything not saved yet
         loadedAt = vise.time.clock()
         closedNearSince, closedArmed, nextClosedHint = nil, true, 0
+        resetNoTeller()
+        stopRoute()
+        table.clear(linkQueue) -- asked about the save before this one
         introDone = false
         blipsWanted = ready
         table.clear(lateChecks)
