@@ -1,5 +1,5 @@
 --!strict
--- Leonida Account v0.4.0 - banking at the bank teller's counter.
+-- Leonida Account v0.4.1 - banking at the bank teller's counter.
 -- Jason and Lucia each have their own account; balances live inside the story save.
 -- Walk up to a bank teller and the game's own prompt shows: [F] BANK ACCOUNT.
 -- Pressing it opens the game's list menu; a panel under your money (top right) shows
@@ -31,10 +31,11 @@ local TELLER_RANGE = 2.6     -- metres to the teller (behind the counter)
 local PROMPT_HEIGHT = -0.2
 local NOTICE_SECONDS = 3     -- seconds a result or error stays on the panel
 local HISTORY_ROWS = 10      -- transactions shown in the HISTORY list
-local VERSION = "0.4.0"
+local VERSION = "0.4.1"
 local ACCENT_CASH = { 46, 204, 113, 1 }    -- panel stripe in the cash lists (r, g, b, a)
 local ACCENT_BUCKME = { 160, 110, 235, 1 } -- ... and in the BuckMe lists
 local HINT_SECONDS = 6       -- seconds a small notice stays up (one at a time, in turn)
+local NOTICE_SIZE = 0.75     -- size of the small notices (1 = as big as the teller panel)
 -- Bank branches: a bank sign on the map for each, and near one with no teller inside
 -- (closed, or no counter) a small notice says to try another branch.
 -- bank(x, y, z, name, metres, area, closedEarly): the door, as CTRL + ALT + K logs it
@@ -880,6 +881,15 @@ local function menuTick()
     end
 end
 
+------------------------------------------------------------------ missions and cutscenes
+-- During a mission or a cutscene the mod stays out of the way: no [F] prompt on tellers,
+-- no new notices (they wait), and a notice on screen goes away. Checked twice a second.
+local quiet = false
+local function updateQuiet()
+    quiet = call("VISE::_IS_MISSION_ACTIVE", "->b") ~= false
+        or call("ANIMSCENE::_IS_CUTSCENE_PLAYING", "->b") == true
+end
+
 ------------------------------------------------------------------ teller and prompt
 local nextScan = 0
 local nextLearn = 0
@@ -933,6 +943,7 @@ local function dropPrompt()
 end
 
 local function scan()
+    if quiet then return dropPrompt() end
     local ped = me()
     if ped == nil then return dropPrompt() end
     local inCar = call("PED::GET_VEHICLE_PED_IS_USING", "h,b->h", ped, false)
@@ -975,9 +986,24 @@ end
 -- Without the UI kit: subtitles.
 local hintPanel: any = nil
 local hintUntil = 0
+-- The notices are drawn smaller than the teller panel (NOTICE_SIZE). Both use the UI kit's
+-- panel, whose sizes are this script's own, so they are switched while a notice is up
+-- (the teller panel and a notice are never on screen together).
+local panelLook: { [string]: number }? = nil
+local function noticeLook(small: boolean)
+    if UI == nil then return end
+    local H = UI.look.hud
+    if panelLook == nil then
+        panelLook = { pad = H.pad, title_cap = H.title_cap, line_cap = H.line_cap, line_step = H.line_step,
+            panel_w = H.panel_w }
+    end
+    local k = if small then math.clamp(NOTICE_SIZE, 0.5, 1.5) else 1
+    for key, v in panelLook :: { [string]: number } do H[key] = math.floor(v * k + 0.5) end
+end
 local hintQueue: { string } = {}
 local function hideHint()
     if hintPanel then pcall(hintPanel.remove, hintPanel) end
+    if hintPanel then noticeLook(false) end
     hintPanel = nil
 end
 local function showHint(body: string)
@@ -988,16 +1014,18 @@ end
 -- Every tick: the shown notice goes when its time is up (or the menu opens),
 -- then the next one in line comes up (not while the menu is open).
 local function hintTick(now: number)
-    if hintPanel and (menu or now >= hintUntil) then hideHint() end
-    if hintPanel or menu or #hintQueue == 0 or now < hintUntil then return end
+    if hintPanel and (menu or quiet or now >= hintUntil) then hideHint() end
+    if hintPanel or menu or quiet or #hintQueue == 0 or now < hintUntil then return end
     local body = table.remove(hintQueue, 1) :: string
     hintUntil = now + HINT_SECONDS
     if UI then
+        noticeLook(true)
         local ok, p = pcall(UI.panel, { title = "Leonida Account", lines = wrap(body) })
         if ok then
             hintPanel = p
             return
         end
+        noticeLook(false)
         vise.log("[leonida] notice not shown: " .. tostring(p))
     end
     pcall(vise.subtitle.show, body, HINT_SECONDS * 1000)
@@ -1399,6 +1427,7 @@ vise.on_tick(function(_dt: number)
     local now = vise.time.clock()
     if now >= nextScan then
         nextScan = now + 0.5
+        updateQuiet()
         scan()
         checkIntro(now)
         checkClosedBranch(now)

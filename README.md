@@ -1,10 +1,10 @@
-# Leonida Account 0.4.0
+# Leonida Account 0.4.1
 
 **A personal bank account for Jason and Lucia, at the bank teller's counter.**
 
 | | |
 |---|---|
-| **Version** | 0.4.0 |
+| **Version** | 0.4.1 |
 | **Game** | GTA VI 1.0.2.1, offline story mode |
 | **Tested on** | VODKA port (AmericasLauncher), VISE 0.9.1, Vice Living 1.13, keyboard and Xbox controller |
 | **Needs** | VISE 0.8.0 or newer, with its `scripts\lib` files (0.9.1 or newer recommended) |
@@ -30,7 +30,7 @@ The game limits how much money you can hold: $20,000 in your pocket, and a BuckM
 - **Game-style UI.** It uses the game's own list menu and world prompt. A panel under your money shows your balance and the result of each transaction.
 - **Safe transactions.** The game's balance is checked after every move. If the game takes or gives less than asked, only the real amount is booked. If writing to the save fails after money has moved, the mod keeps trying until it works, so no money is lost.
 - **Clear messages.** When something goes wrong, the panel says why (balance unreadable, game refused, save failed) and that nothing moved.
-- **Rules:** not available during missions, while wanted, or with a weapon drawn.
+- **Rules:** not available during missions, while wanted, or with a weapon drawn. During missions and cutscenes the [F] prompt and the notices stay away.
 - Works with **keyboard and controller.**
 
 ## Tested
@@ -53,7 +53,7 @@ The game limits how much money you can hold: $20,000 in your pocket, and a BuckM
 1. Copy `scripts\leonida_account.luau` into your game's `scripts` folder.
 2. Copy `scripts\lib\leonida_list_menu.luau` into your game's `scripts\lib` folder.
 3. Copy the `scripts\leonida_account` folder (the pictures for the map signs and the map row) into your game's `scripts` folder.
-4. Start the game. Your `vise.log` should show `[leonida] Leonida Account 0.4.0 loaded`.
+4. Start the game. Your `vise.log` should show `[leonida] Leonida Account 0.4.1 loaded`.
 5. Walk up to a bank teller.
 
 Updating from 0.3.0: copy the files over the old ones. Your balances stay. If Vice Living's installer had added its link block to your old `leonida_account.luau`, the new file replaces it: 0.4.0 answers Vice Living by itself, and Vice Living's installer leaves it alone.
@@ -81,6 +81,7 @@ Open `leonida_account.luau` in a text editor. The settings are at the top. Savin
 - `SHOW_BANKS_ON_MAP`: set to `false` to hide the bank signs on the map.
 - `BANKS`: the bank branches (map signs, the no-teller notice and the waypoint). Add one with its position.
 - `GPS_TO_OPEN_BANK`: set to `false` for the notice only, with no waypoint. `GPS_MINUTES`: how long the waypoint stays at most.
+- `NOTICE_SIZE`: size of the small notices at the top right (`0.75` by default, `1` = as big as the teller panel).
 - `TELLER_RANGE`, `NOTICE_SECONDS`, `HINT_SECONDS`, `MENU_SWITCH_DELAY`, `USE_TEXT_KEYS`: see the notes next to each.
 
 ## Known limits
@@ -103,6 +104,10 @@ Works with Vice Living 1.13 or newer (see *With Vice Living*), but doesn't need 
 - Menus look mixed up after switching: set `MENU_SWITCH_DELAY = 0.4`.
 
 ## Changes
+
+### 0.4.1
+- During missions and cutscenes the mod stays out of the way: no [F] BANK ACCOUNT prompt on tellers, and notices wait until it's over.
+- The small notices at the top right are smaller (setting `NOTICE_SIZE`). The teller panel keeps its size.
 
 ### 0.4.0
 - New: **Vice Living link.** With Vice Living 1.13 or newer, what your cash and BuckMe can't pay for is paid from your account, and business income BuckMe can't hold goes into it. Built in, from pictoe's pull request #1 (protocol 1), with a notice for each payment.
