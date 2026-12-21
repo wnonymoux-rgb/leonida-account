@@ -1,5 +1,5 @@
 --!strict
--- Leonida Account v0.4.5 - banking at the bank teller's counter.
+-- Leonida Account v0.4.6 - banking at the bank teller's counter.
 -- Jason and Lucia each have their own account; balances live inside the story save.
 -- Walk up to a bank teller and the game's own prompt shows: [F] BANK ACCOUNT.
 -- Pressing it opens the game's list menu; a panel under your money (top right) shows
@@ -31,7 +31,7 @@ local TELLER_RANGE = 2.6     -- metres to the teller (behind the counter)
 local PROMPT_HEIGHT = -0.2
 local NOTICE_SECONDS = 3     -- seconds a result or error stays on the panel
 local HISTORY_ROWS = 10      -- transactions shown in the HISTORY list
-local VERSION = "0.4.5"
+local VERSION = "0.4.6"
 local ACCENT_CASH = { 46, 204, 113, 1 }    -- panel stripe in the cash lists (r, g, b, a)
 local ACCENT_BUCKME = { 160, 110, 235, 1 } -- ... and in the BuckMe lists
 local HINT_SECONDS = 6       -- seconds a small notice stays up (one at a time, in turn)
@@ -146,11 +146,37 @@ local lateChecks: { { bucket: number, expect: number, delta: number, at: number,
 -- Set further down (the account and its save): gives money that never reached the game
 -- back to the account.
 local giveBack: ((who: string, amount: number, bucket: number) -> ())? = nil
+local takeBack: ((who: string, amount: number, bucket: number) -> ())? = nil
+-- After money went back on the account, the game might still pay it out late. For a
+-- minute the balance is watched: if the money shows up after all, it is taken off the
+-- account again, so it is never counted twice. base: the balance when it went back,
+-- moved along with the mod's own bookings.
+local WATCH_SECONDS = 60
+local watches: { { who: string, bucket: number, amount: number, base: number, untilAt: number } } = {}
+local nextWatch = 0
 local pendingNotice: string? = nil -- shown on the panel (or as a notice) on the next tick
 
+local function checkWatches(now: number)
+    if #watches == 0 or now < nextWatch then return end
+    nextWatch = now + 1
+    for i = #watches, 1, -1 do
+        local w = watches[i]
+        local v = balance(w.bucket)
+        if v and v - w.base >= w.amount then
+            table.remove(watches, i)
+            local take = takeBack
+            if take then take(w.who, w.amount, w.bucket) end
+        elseif now >= w.untilAt then
+            table.remove(watches, i)
+            vise.log(string.format("[leonida] watch over: %d never showed up (bucket %08X), it stays on the account", w.amount, w.bucket))
+        end
+    end
+end
+
 local function checkLatePayments()
-    if #lateChecks == 0 then return end
     local now = vise.time.clock()
+    checkWatches(now)
+    if #lateChecks == 0 then return end
     for i = #lateChecks, 1, -1 do
         local c = lateChecks[i]
         if now >= c.at then
@@ -166,6 +192,8 @@ local function checkLatePayments()
                 local give = giveBack
                 if c.who and c.delta > 0 and missing > 0 and give then
                     give(c.who, missing, c.bucket)
+                    table.insert(watches, { who = c.who, bucket = c.bucket, amount = missing, base = v,
+                        untilAt = now + WATCH_SECONDS })
                 end
             else
                 vise.log(string.format("[leonida] late check ok (bucket %08X, now %d)", c.bucket, v))
@@ -192,12 +220,19 @@ local function book(bucket: number, delta: number, who: string?): (number, strin
         return 0, "unreadable"
     end
     local moved = after - before
+    -- the mod's own bookings don't count as late money showing up
+    for _, w in watches do
+        if w.bucket == bucket then w.base += moved end
+    end
     if moved == delta then return moved, nil end
     -- VISE reported success: trust it. Cash into an empty ($0) pocket goes through the
     -- game's own payment and lands a moment later, so the balance read now is still old.
     if answer == before + delta then
         vise.log(string.format("[leonida] balance not changed yet, trusting VISE's answer (bucket %08X, asked %d, answer %s)",
             bucket, delta, tostring(answer)))
+        for _, w in watches do
+            if w.bucket == bucket then w.base += delta end
+        end
         table.insert(lateChecks, { bucket = bucket, expect = before + delta, delta = delta,
             at = vise.time.clock() + LATE_CHECK_SECONDS, who = who })
         return delta, nil
@@ -276,6 +311,21 @@ local function decode(payload: string?)
             and not item:match("^H=%d+$") and item ~= "I=1" then
             -- dropped: "@" old ATM data, "H=" and "I=1" (hint counts of 0.3.0 test builds)
             table.insert(extra, item)
+            -- Load check: something that looks like an account but can't be read is kept
+            -- as it is (written back unchanged) and reported; nothing is changed.
+            if item:match("^0x") then
+                vise.log("[leonida] WARNING save check: unreadable account item kept as is: " .. item:sub(1, 60))
+            end
+        end
+    end
+    for who, amount in accounts do
+        if amount > 999999999999 then
+            vise.log(string.format("[leonida] WARNING save check: very large balance for %s: %d", who, amount))
+        end
+    end
+    for _, entry in history do
+        if not entry:match("^[^.]+%.%a%.%d+") then
+            vise.log("[leonida] WARNING save check: unreadable history item kept as is: " .. entry:sub(1, 60))
         end
     end
 end
@@ -484,6 +534,21 @@ giveBack = function(who: string, amount: number, bucket: number)
         money(amount), where, money(accounts[who] or 0)))
     pendingNotice = string.format("%s didn't reach %s. It is back in your account.", money(amount), where)
 end
+-- ... and when it shows up there after all, it comes off the account again.
+takeBack = function(who: string, amount: number, bucket: number)
+    local have = accounts[who] or 0
+    local take = math.min(amount, have)
+    accounts[who] = have - take
+    saveOrRetry("take back " .. tostring(take))
+    addHistory(who, if bucket == WALLET then "W" else "B", take)
+    local where = if bucket == WALLET then "your pocket" else "BuckMe"
+    vise.log(string.format("[leonida] %s reached %s late: taken off the account again (%s), now %s",
+        money(amount), where, money(take), money(accounts[who] or 0)))
+    if take < amount then
+        vise.log(string.format("[leonida] WARNING: only %s of %s could be taken back (account too small)", money(take), money(amount)))
+    end
+    pendingNotice = string.format("%s reached %s late. Taken off your account again.", money(amount), where)
+end
 
 -- From the account into the game: take it off the account and save first, then book it
 -- in the game. If the game books less, only the part that didn't go through comes back.
@@ -550,6 +615,7 @@ type Action = {
     isHistory: boolean?, -- BACK, then the last transactions as greyed rows
     accent: string?, -- panel stripe: "cash" green, "buckme" purple (else pink)
     instant: boolean?, -- QUICK: runs at once on A (amount ALL), no amount list
+    preview: ((who: string) -> number)?, short: string?, -- QUICK: what it would move now (panel)
     label: ((who: string) -> string)?, doneFor: ((who: string) -> string)?, only: ((who: string) -> boolean)?,
 }
 
@@ -606,12 +672,19 @@ local HISTORY: Action = { text = "HISTORY", done = "", amounts = {}, isHistory =
 -- QUICK: one press, everything that fits (BuckMe keeps $1, the pocket holds $20,000,
 -- BuckMe stops at its limit). The list stays open, the result shows on the panel.
 local DEPOSIT_ALL_CASH: Action = { text = "DEPOSIT ALL CASH", done = "Deposited %s.", amounts = {}, instant = true, accent = "cash",
+    short = "All cash", preview = function(_who) return balance(WALLET) or 0 end,
     run = function(who, _a) return deposit(who, WALLET, amountOf(ALL)) end }
 local DEPOSIT_ALL_BUCKME: Action = { text = "DEPOSIT ALL BUCKME", done = "Moved %s from BuckMe.", amounts = {}, instant = true, accent = "buckme",
+    short = "All BuckMe", preview = function(_who) return (balance(BANK) or 1) - 1 end,
     run = function(who, _a) return deposit(who, BANK, amountOf(ALL)) end }
 local FILL_POCKET: Action = { text = "FILL POCKET", done = "Withdrew %s.", amounts = {}, instant = true, accent = "cash",
+    short = "Fill pocket", preview = function(who) return math.min(accounts[who] or 0, walletRoom()) end,
     run = function(who, _a) return withdraw(who, WALLET, amountOf(ALL), walletRoom()) end }
 local FILL_BUCKME: Action = { text = "FILL BUCKME", done = "Moved %s to BuckMe.", amounts = {}, instant = true, accent = "buckme",
+    short = "Fill BuckMe", preview = function(who)
+        if (balance(BANK) or 0) <= 0 then return 0 end
+        return math.min(accounts[who] or 0, buckmeRoom())
+    end,
     showsLimit = true, showsRoom = true,
     run = function(who, _a) return withdraw(who, BANK, amountOf(ALL), buckmeRoom()) end }
 
@@ -668,6 +741,8 @@ end
 local menu: {
     who: string, groups: { Group }, group: Group?, action: Action?, notice: string?, isError: boolean, noticeUntil: number, locked: boolean,
     pendingRow: number?, drawAt: number, -- switching: opens on this row at this time
+    ped: string?, -- the character's ped when the menu opened
+    nextCheck: number, -- next check that it is still the same character, alive and free
     backs: number, -- B presses during the switch pause, done before the next list opens
 }? = nil
 
@@ -762,6 +837,16 @@ local function refreshPanel()
     if m.action and m.action.isHistory then
         table.insert(lines, { "Last transactions, newest first.", UI.look.colors.footer })
     end
+    -- In QUICK: what each row would move right now
+    if m.group and m.action == nil and m.group.items[1] and m.group.items[1].instant then
+        for _, a in m.group.items do
+            local preview = a.preview
+            if preview then
+                local amount = math.max(0, preview(m.who))
+                table.insert(lines, { (a.short or a.text) .. ": " .. money(amount), UI.look.colors.footer })
+            end
+        end
+    end
     if m.action and m.action.showsLimit then
         if m.action.showsRoom then
             table.insert(lines, "Room left: " .. money(math.max(0, buckmeRoom())))
@@ -850,7 +935,7 @@ local function startMenu()
     -- When locked, the reason stays on the panel until the menu closes
     menu = {
         who = who, groups = groupsFor(who), group = nil, action = nil, notice = why, isError = why ~= nil, noticeUntil = 0, locked = why ~= nil,
-        pendingRow = nil, drawAt = 0, backs = 0,
+        pendingRow = nil, drawAt = 0, backs = 0, ped = me(), nextCheck = 0,
     }
     refreshPanel()
     draw(1)
@@ -922,10 +1007,38 @@ local function runAction(m: any, action: Action, amount: number)
     end
 end
 
+-- The bank closes when the character changes (Jason <-> Lucia), dies or is being arrested
+-- while it is open: the open menu belongs to one character's account and pocket.
+local arrestCheck = true -- false once the game refuses the arrest check
+local function characterGone(m: any): string?
+    local ped = me()
+    if ped == nil or ped ~= m.ped then return "character changed" end
+    if call("ENTITY::IS_ENTITY_DEAD", "h->b", ped) == true then return "character died" end
+    if arrestCheck then
+        local ok, arrested = pcall(N.call, "PLAYER::IS_PLAYER_BEING_ARRESTED", "h,b->b", ped, true)
+        if not ok then
+            arrestCheck = false
+        elseif arrested == true then
+            return "being arrested"
+        end
+    end
+    return nil
+end
+
 local function menuTick()
     local event, row = ListMenu.update()
     local m = menu
     if m == nil then return end
+    local now = vise.time.clock()
+    if now >= m.nextCheck then
+        m.nextCheck = now + 0.2
+        local gone = characterGone(m)
+        if gone then
+            vise.log("[leonida] bank closed: " .. gone)
+            closeMenu()
+            return
+        end
+    end
     -- When a message expires, its line leaves the panel
     if m.notice and not m.locked and vise.time.clock() >= m.noticeUntil then
         notify(nil)
@@ -1488,6 +1601,7 @@ vise.on_tick(function(_dt: number)
         introDone = false
         blipsWanted = ready
         table.clear(lateChecks)
+        table.clear(watches)
         if menu then closeMenu() end
         promptId, teller = nil, nil -- loading a save removes the game's prompts
         vise.log("[leonida] save read (generation " .. tostring(gen) .. "): " .. (if ready then encode() else "unreadable"))
