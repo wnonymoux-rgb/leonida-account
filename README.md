@@ -17,7 +17,7 @@ The game limits how much money you can hold: $20,000 in your pocket, and a BuckM
 ## Features
 
 - **Separate accounts for Jason and Lucia,** stored in your story save. They go wherever your save goes.
-- **Teller-only banking.** Walk up to any bank teller and press the game's own **[F] BANK ACCOUNT** prompt. No phone apps and no menus anywhere else.
+- **Banking at the teller.** Walk up to any bank teller and press the game's own **[F] BANK ACCOUNT** prompt. Cash only moves at a teller.
 - **A short, tidy menu:** three headings open their own lists.
   - **QUICK:** one press, no amounts to pick: DEPOSIT ALL CASH, DEPOSIT ALL BUCKME (leaves $1), FILL POCKET (up to $20,000), FILL BUCKME (up to the limit). The list stays open, so you can press again.
   - **CASH AND BUCKME:** CASH TO ACCOUNT, ACCOUNT TO CASH, BUCKME TO ACCOUNT, ACCOUNT TO BUCKME, with amounts to pick. Each name says where the money goes.
@@ -27,7 +27,7 @@ The game limits how much money you can hold: $20,000 in your pocket, and a BuckM
 - **Banks on the map:** a $ sign at the door of each bank branch (12 of them), in the colours of the game's shop signs. Like the game's own shops, a sign shows when you come near and stays out of the quick navigation. They have their own **Leonida Banks** filter row on the pause map.
 - **Small notices:** when a save loads, a small notice at the top right says the mod is ready. Notices come one at a time, go away by themselves and never take your controls.
 - **Waypoint to an open branch:** at a bank with no teller inside (closed, or no counter), a notice names the nearest branch that has one and puts your map waypoint (with its GPS route) there. It is taken off when you arrive. A waypoint you set yourself is never replaced.
-- **"Lucia sent you $500":** 20 seconds after you switch to the character who got the money, a phone notification says so.
+- **"Lucia sent you $500":** 20 seconds after you switch to the character who got the money, a phone notification with the bank's icon says so.
 - **Phone app:** the Leonida Account tile on the phone. *Balances* (both accounts, your pocket, BuckMe and its room left), *BuckMe* (move money between your account and BuckMe), *Send* (Jason to Lucia and back), *History* (the last 10 transactions, Left / Right switches the character) and the **nearest open bank**: press A for a GPS route, again to turn it off. No cash on the phone: that stays at the tellers. Transfers don't work during missions or while wanted. A red dot shows when money was sent to you (VISE 0.9.8). `PHONE_APP = false` in the script turns the app off.
 - **KEEP IN POCKET** (under QUICK): pick how much stays in your pocket, the rest goes to your account.
 - **Vice Living link:** with Vice Living 1.13 or newer, what your pocket cash and BuckMe can't pay for is paid from your account, and business income BuckMe can't hold goes into it. See *With Vice Living* below.

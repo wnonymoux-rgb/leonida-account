@@ -1405,9 +1405,17 @@ local function cstr(text: string): buffer
     buffer.writestring(b, 0, text)
     return b
 end
+-- The mod's round bank icon: on the phone app's tile and as the sender's picture.
+function Phone.icon(): string?
+    if Phone.iconKey == nil then
+        local ok, key = pcall(vise.gameui.picture_load, "leonida_account/phone.png", "leonida_phone")
+        if ok and type(key) == "string" then Phone.iconKey = key end
+    end
+    return Phone.iconKey
+end
 local function phoneNotice(body: string): boolean
     local ok, id = pcall(N.call, "VISE::_PHONE_NOTIFY", "u32,buf,buf,buf,u32,u64,u32->u32",
-        0, cstr("Leonida Account"), cstr("Leonida Account"), cstr(body), 0, 0, PHONE_SECONDS * 1000)
+        0, cstr("Leonida Account"), cstr("Leonida Account"), cstr(body), 0, Phone.icon() or 0, PHONE_SECONDS * 1000)
     if ok and type(id) == "number" and id > 0 then return true end
     vise.log("[leonida] phone notification not available, using a notice: " .. tostring(id))
     return false
@@ -1794,7 +1802,6 @@ local function phoneApp() -- a function of its own: Luau allows 200 locals in on
     local usable = PHONE_APP and UI ~= nil and type(api) == "table" and type(api.app_add) == "function"
         and type(api.app_poll) == "function" and type(api.is_open) == "function"
     local tile: number? = nil
-    local iconKey: string? = nil
     local nextTry, saidWhy = 0, false
     local openedAt, blockFor = 0, 0
     local shownWho: string? = nil   -- whose transactions HISTORY lists
@@ -1846,11 +1853,7 @@ local function phoneApp() -- a function of its own: Luau allows 200 locals in on
     local function addTile(now: number)
         if now < nextTry then return end
         nextTry = now + RETRY
-        if iconKey == nil then
-            local ok, key = pcall(vise.gameui.picture_load, "leonida_account/phone.png", "leonida_phone")
-            if ok and type(key) == "string" then iconKey = key end
-        end
-        local ok, id, why = pcall(api.app_add, "leonida_account", "Leonida Account", iconKey)
+        local ok, id, why = pcall(api.app_add, "leonida_account", "Leonida Account", Phone.icon())
         if ok and type(id) == "number" then
             tile = id
             log("on the home screen")
@@ -2217,7 +2220,7 @@ local function phoneApp() -- a function of its own: Luau allows 200 locals in on
         if rt.attached and alive(rt.entity) then pcall(setScreen, rt.entity, rt.original) end
         free()
         if tile then pcall(api.app_remove, tile) end
-        if iconKey then pcall(vise.gameui.picture_release, iconKey) end
+        if Phone.iconKey then pcall(vise.gameui.picture_release, Phone.iconKey) end
     end
 end
 phoneApp()
