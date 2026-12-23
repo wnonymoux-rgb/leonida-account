@@ -1,5 +1,5 @@
 --!strict
--- Leonida Account v0.4.6 - banking at the bank teller's counter.
+-- Leonida Account v0.4.7 - banking at the bank teller's counter.
 -- Jason and Lucia each have their own account; balances live inside the story save.
 -- Walk up to a bank teller and the game's own prompt shows: [F] BANK ACCOUNT.
 -- Pressing it opens the game's list menu; a panel under your money (top right) shows
@@ -31,7 +31,7 @@ local TELLER_RANGE = 2.6     -- metres to the teller (behind the counter)
 local PROMPT_HEIGHT = -0.2
 local NOTICE_SECONDS = 3     -- seconds a result or error stays on the panel
 local HISTORY_ROWS = 10      -- transactions shown in the HISTORY list
-local VERSION = "0.4.6"
+local VERSION = "0.4.7"
 local ACCENT_CASH = { 46, 204, 113, 1 }    -- panel stripe in the cash lists (r, g, b, a)
 local ACCENT_BUCKME = { 160, 110, 235, 1 } -- ... and in the BuckMe lists
 local HINT_SECONDS = 6       -- seconds a small notice stays up (one at a time, in turn)
@@ -41,15 +41,17 @@ local NOTICE_SIZE = 0.75     -- size of the small notices (1 = as big as the tel
 -- bank(x, y, z, name, metres, area, closedEarly): the door, as CTRL + ALT + K logs it
 -- there; z 0 = the height is not known (only x and y count). closedEarly: no teller in
 -- the first chapter (the GPS doesn't send you there until you've seen a teller inside).
+-- silent: no notice there either until then (a story mission starts at that door).
 -- Bank list: "GTA VI Landmarks Data" (CC BY 4.0) by gtadb.org and contributors,
 -- https://map.gtadb.org, as listed by Kerosene; every door checked in game (GTA VI
 -- 1.0.2.1, chapter 1 save). Add more the same way.
-type Bank = { x: number, y: number, z: number, name: string, range: number, area: string, closedEarly: boolean }
-local function bank(x: number, y: number, z: number, name: string, range: number, area: string, closedEarly: boolean?): Bank
-    return { x = x, y = y, z = z, name = name, range = range, area = area, closedEarly = closedEarly == true }
+type Bank = { x: number, y: number, z: number, name: string, range: number, area: string, closedEarly: boolean, silent: boolean }
+local function bank(x: number, y: number, z: number, name: string, range: number, area: string, closedEarly: boolean?, silent: boolean?): Bank
+    return { x = x, y = y, z = z, name = name, range = range, area = area, closedEarly = closedEarly == true,
+        silent = silent == true }
 end
 local BANKS: { Bank } = {
-    bank(-2688.4, -6149.6, 4.9, "Fleeca", 6, "Key Lento", true),
+    bank(-2688.4, -6149.6, 4.9, "Fleeca", 6, "Key Lento", true, true),
     bank(-2235.1, -3262.1, 10.4, "Payline Loans", 10, "Hamlet"), -- MoneyShift
     bank(1680.7, 57.7, 3.2, "Fleeca", 10, "Ocean Beach"),
     bank(1501.0, 1812.7, 5.9, "Fleeca", 10, "Vice Beach"), -- SW 4th St
@@ -62,6 +64,13 @@ local BANKS: { Bank } = {
     bank(-6934.2, 269.9, 14.3, "Gibson Brothers Bank", 10, "Capri"),
     bank(-1392.9, 2803.7, 10.8, "Druthers State Bank", 10, "Belville"),
 }
+-- Names on the map signs and in the map's Leonida Banks list: the bank, then the area. Long
+-- names are shortened here so that they fit the list.
+local SHORT_NAMES: { [string]: string } = {
+    ["Leonida National Bank"] = "National Bank", ["Gibson Brothers Bank"] = "Gibson Brothers",
+    ["Druthers State Bank"] = "Druthers Bank",
+}
+local SHORT_AREAS: { [string]: string } = { ["Downtown Vice City"] = "Downtown" }
 local SHOW_BANKS_ON_MAP = true   -- false: no bank signs on the map
 local BANK_MARK_COLOR = 0x1B1C1E  -- the $ on the sign: dark, as on the game's shop signs
 local BANK_ICON_SIZE = 1.0        -- bank sign size on the map and radar (0.5 .. 2.0)
@@ -72,6 +81,7 @@ local CLOSED_HINT_CAR_SPEED = 2.8 -- in a car only below this (metres a second, 
 -- With the no-teller notice, the map waypoint (and its GPS route) goes on the nearest
 -- branch that has a teller (as far as the mod knows). It is taken off when you get there,
 -- or after GPS_MINUTES, unless you have put your own waypoint somewhere else meanwhile.
+-- A waypoint you have set yourself is never replaced: then the notice only names the branch.
 local GPS_TO_OPEN_BANK = true    -- false: no waypoint, only the notice
 local GPS_MINUTES = 10
 -- Pause (seconds) between closing one list and opening the next, so the game has
@@ -481,7 +491,14 @@ end
 local MSG_UNREADABLE = "Couldn't read your balance. Nothing moved."
 local MSG_REFUSED = "The game didn't accept the transaction. Nothing moved."
 local MSG_SAVE = "Couldn't write to your save. Nothing moved."
-local MSG_BUCKME_EMPTY = "Your BuckMe is empty or not open yet."
+-- The game deletes a BuckMe at $0 (it also opens at $0) and only an ATM deposit brings it back.
+local MSG_BUCKME_EMPTY = "Your BuckMe is empty. Deposit some cash at an ATM first."
+local MSG_BUCKME_NOTHING = "Your BuckMe is empty. Nothing to move."
+local MSG_BUCKME_LAST = "Only $1 is left in BuckMe. It has to stay there."
+
+local function placeName(bucket: number): string
+    return if bucket == WALLET then "pocket" else "BuckMe"
+end
 
 local function bookError(reason: string?): string
     return if reason == "unreadable" then MSG_UNREADABLE
@@ -497,7 +514,10 @@ local function deposit(who: string, bucket: number, amount: number): (string?, n
     if have == nil then return MSG_UNREADABLE, 0 end
     local usable = if bucket == BANK then have - 1 else have
     amount = math.min(amount, usable)
-    if amount <= 0 then return (if bucket == WALLET then "You have no cash to deposit." else MSG_BUCKME_EMPTY), 0 end
+    if amount <= 0 then
+        return (if bucket == WALLET then "You have no cash to deposit."
+            elseif have <= 0 then MSG_BUCKME_NOTHING else MSG_BUCKME_LAST), 0
+    end
     local moved, reason = book(bucket, -amount)
     local taken = -moved
     if taken <= 0 then return bookError(reason), 0 end
@@ -518,7 +538,7 @@ local function deposit(who: string, bucket: number, amount: number): (string?, n
         accounts[who] = old
         return MSG_SAVE, 0
     end
-    vise.log(string.format("[leonida] deposited %s, account %s", money(taken), money(accounts[who] or 0)))
+    vise.log(string.format("[leonida] deposited %s from %s, account %s", money(taken), placeName(bucket), money(accounts[who] or 0)))
     addHistory(who, if bucket == WALLET then "D" else "F", taken)
     return nil, taken
 end
@@ -555,8 +575,10 @@ end
 local function withdraw(who: string, bucket: number, amount: number, room: number): (string?, number)
     local old = accounts[who] or 0
     if old <= 0 then return "Your account is empty.", 0 end
-    if bucket == BANK and (balance(BANK) or 0) <= 0 then
-        return MSG_BUCKME_EMPTY, 0
+    if bucket == BANK then
+        local have = balance(BANK)
+        if have == nil then return MSG_UNREADABLE, 0 end
+        if have <= 0 then return MSG_BUCKME_EMPTY, 0 end
     end
     amount = math.min(amount, old, room)
     if amount <= 0 then
@@ -577,7 +599,7 @@ local function withdraw(who: string, bucket: number, amount: number, room: numbe
         saveOrRetry("withdraw short by " .. tostring(amount - given))
         if given == 0 then return bookError(reason), 0 end
     end
-    vise.log(string.format("[leonida] withdrew %s, account %s", money(given), money(accounts[who] or 0)))
+    vise.log(string.format("[leonida] withdrew %s to %s, account %s", money(given), placeName(bucket), money(accounts[who] or 0)))
     addHistory(who, if bucket == WALLET then "W" else "B", given)
     return nil, given
 end
@@ -1270,8 +1292,10 @@ local nextClosedHint = 0
 -- Branches known to have no teller now (this session): the ones closed early in the story,
 -- and any where the notice came up. Seeing a teller at one takes it off the list.
 local noTeller: { [Bank]: boolean } = {}
+local tellerSeen: { [Bank]: boolean } = {} -- branches where a teller was seen since the save load
 local function resetNoTeller()
     table.clear(noTeller)
+    table.clear(tellerSeen)
     for _, b in BANKS do
         if b.closedEarly then noTeller[b] = true end
     end
@@ -1288,14 +1312,17 @@ local function waypointIsOurs(b: Bank): boolean
     if type(wx) ~= "number" or type(wy) ~= "number" then return false end
     return math.sqrt((wx - b.x) ^ 2 + (wy - b.y) ^ 2) < 5
 end
-local function stopRoute()
+local function stopRoute(): boolean -- true: our waypoint was there and is taken off
     local r = route
-    if r == nil then return end
+    if r == nil then return false end
     route = nil
-    if waypointIsOurs(r.bank) then pcall(N.call, "MAP::SET_WAYPOINT_OFF", "->") end
+    if not waypointIsOurs(r.bank) then return false end
+    pcall(N.call, "MAP::SET_WAYPOINT_OFF", "->")
+    return true
 end
 local function startRoute(b: Bank, now: number): boolean
-    stopRoute()
+    -- your own waypoint stays
+    if not stopRoute() and call("MAP::IS_WAYPOINT_ACTIVE", "->b") ~= false then return false end
     -- three separate numbers and a flag (not a packed position), see VISE's notes on 1.0.2.1
     local ok, why = pcall(N.call, "HUD::_SET_NEW_WAYPOINT_AT_COORD", "f32,f32,f32,i32->", b.x, b.y, b.z, 0)
     if not ok then
@@ -1325,7 +1352,10 @@ end
 local function routeTick(now: number, x: number?, y: number?)
     local r = route
     if r == nil then return end
-    if now >= r.untilAt then return stopRoute() end
+    if now >= r.untilAt then
+        stopRoute()
+        return
+    end
     if x and y and math.sqrt((r.bank.x - x) ^ 2 + (r.bank.y - y) ^ 2) <= r.bank.range then
         vise.log("[leonida] waypoint done: at " .. r.bank.name .. ", " .. r.bank.area)
         stopRoute()
@@ -1365,6 +1395,7 @@ local function checkClosedBranch(now: number)
     local door = near :: Bank
     local tellerNear, d = nearestTeller(ped, door.x, door.y, if door.z ~= 0 then door.z else z)
     if tellerNear ~= nil and d < TELLER_FROM_DOOR then
+        tellerSeen[door] = true
         if noTeller[door] then
             noTeller[door] = nil
             vise.log("[leonida] teller seen at " .. door.name .. ", " .. door.area .. ": open now")
@@ -1372,6 +1403,7 @@ local function checkClosedBranch(now: number)
         return
     end
     noTeller[door] = true
+    if door.silent and not tellerSeen[door] then return end
     if call("VISE::_IS_MISSION_ACTIVE", "->b") ~= false then return end
     nextClosedHint = now + CLOSED_HINT_GAP
     local other, far = nearestOpenBank(x, y, door)
@@ -1468,7 +1500,7 @@ local function placeBankBlips()
     local placed = 0
     for _, b in BANKS do
         local ok, id, why = pcall(GameUI.map.blip, { x = b.x, y = b.y, z = b.z },
-            { style = bankStyle, text = b.name })
+            { style = bankStyle, text = (SHORT_NAMES[b.name] or b.name) .. ", " .. (SHORT_AREAS[b.area] or b.area) })
         if ok and type(id) == "number" then
             table.insert(bankBlips, id)
             placed += 1
