@@ -1,20 +1,26 @@
 # Leonida Account 0.5.0
 
-**A personal bank account for Jason and Lucia, at the bank teller's counter.**
+![Leonida Account: bank accounts for Jason and Lucia](images/01-cover.png)
+
+**A personal bank account for Jason and Lucia, at the bank teller's counter and on the phone.**
 
 | | |
 |---|---|
 | **Version** | 0.5.0 |
 | **Game** | GTA VI 1.0.2.1, offline story mode |
 | **Tested on** | VODKA 0.9.1, VISE 0.9.8, Vice Living 1.17, keyboard and Xbox controller |
-| **Needs** | VISE 0.8.0 or newer, with its `scripts\lib` files (0.9.7 or newer recommended) |
+| **Needs** | VISE 0.9.8 or newer, with its `scripts\lib` files |
 | **Works with** | Vice Living 1.13 or newer (pays from your account), Kerosene (not needed) |
 
 Back up your save before installing, and please report anything odd with your `vise.log`.
 
-The game limits how much money you can hold: $20,000 in your pocket, and a BuckMe balance that grows with the story. Leonida Account gives each character their own account with no upper limit, so the money you make doesn't go to waste. You use it only at real bank tellers, and it never breaks the game's own limits.
+The game limits how much money you can hold: $20,000 in your pocket, and a BuckMe balance that grows with the story. Leonida Account gives each character their own account with no upper limit, so the money you make doesn't go to waste. You use it at real bank tellers and in an app on the phone, and it never breaks the game's own limits.
+
+![What it does](images/02-what-it-does.png)
 
 ## Features
+
+![The phone app](images/03-phone-app.png)
 
 - **Separate accounts for Jason and Lucia,** stored in your story save. They go wherever your save goes.
 - **Banking at the teller.** Walk up to any bank teller and press the game's own **[F] BANK ACCOUNT** prompt. Cash only moves at a teller.
@@ -51,19 +57,21 @@ The game limits how much money you can hold: $20,000 in your pocket, and a BuckM
 
 ## Requirements
 
+![What you need and how to install](images/04-what-you-need.png)
+
 - GTA VI **1.0.2.1**, offline story mode.
-- **VISE 0.8.0 or newer,** with its `scripts\lib` files (`prompt_helpers`, `ui_kit`, `game_ui`). These come with VISE. **VISE 0.9.1 or newer** is recommended: with it ACCOUNT TO BUCKME uses the game's own BuckMe limit. With **0.9.7 or newer** BUCKME TO ACCOUNT goes through the game's own transaction, and money sent between the two shows as a phone notification.
+- **VISE 0.9.8 or newer,** with its `scripts\lib` files (`prompt_helpers`, `ui_kit`, `game_ui`). These come with VISE. This is the version 0.5.0 was tested with. Older versions may load the mod, but without the phone notification, the red dot and the safer BUCKME TO ACCOUNT.
 - **Optional: Vice Living 1.13 or newer** for the Vice Living link.
 
 ## Install
 
 1. Copy `scripts\leonida_account.luau` into your game's `scripts` folder.
 2. Copy `scripts\lib\leonida_list_menu.luau` into your game's `scripts\lib` folder.
-3. Copy the `scripts\leonida_account` folder (the pictures for the map signs and the map row) into your game's `scripts` folder.
+3. Copy the `scripts\leonida_account` folder (the pictures for the map signs, the map row and the phone app) into your game's `scripts` folder.
 4. Start the game. Your `vise.log` should show `[leonida] Leonida Account 0.5.0 loaded`.
-5. Walk up to a bank teller.
+5. Walk up to a bank teller, or open the app on your phone.
 
-Updating from 0.3.0: copy the files over the old ones. Your balances stay. If Vice Living's installer had added its link block to your old `leonida_account.luau`, the new file replaces it: 0.4.0 answers Vice Living by itself, and Vice Living's installer leaves it alone.
+Updating: copy the whole `scripts` folder over the old one. Your balances stay. If Vice Living's installer had added its link block to your old `leonida_account.luau`, the new file replaces it: since 0.4.0 the mod answers Vice Living by itself, and Vice Living's installer leaves it alone.
 
 To uninstall, delete the two files and the `leonida_account` folder. Your balances stay in your save and come back if you install the mod again.
 
