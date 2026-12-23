@@ -1,5 +1,5 @@
 --!strict
--- Leonida Account v0.4.9 - banking at the bank teller's counter.
+-- Leonida Account v0.5.0 - banking at the bank teller's counter.
 -- Jason and Lucia each have their own account; balances live inside the story save.
 -- Walk up to a bank teller and the game's own prompt shows: [F] BANK ACCOUNT.
 -- Pressing it opens the game's list menu; a panel under your money (top right) shows
@@ -31,7 +31,7 @@ local TELLER_RANGE = 2.6     -- metres to the teller (behind the counter)
 local PROMPT_HEIGHT = -0.2
 local NOTICE_SECONDS = 3     -- seconds a result or error stays on the panel
 local HISTORY_ROWS = 10      -- transactions shown in the HISTORY list
-local VERSION = "0.4.9"
+local VERSION = "0.5.0"
 local ACCENT_CASH = { 46, 204, 113, 1 }    -- panel stripe in the cash lists (r, g, b, a)
 local ACCENT_BUCKME = { 160, 110, 235, 1 } -- ... and in the BuckMe lists
 local HINT_SECONDS = 6       -- seconds a small notice stays up (one at a time, in turn)
@@ -94,6 +94,8 @@ local MENU_BACK_DELAY = 0.1
 -- words never change, so the game can't show a previous list's words in a new list.
 -- If rows ever look blank or wrong, set this to false to use plain strings instead.
 local USE_TEXT_KEYS = true
+local PHONE_APP = true        -- false: no Leonida Account app on the phone
+local NEWS_DELAY = 20         -- seconds after a character change (or a save load) before "Lucia sent you $500"
 
 ------------------------------------------------------------------ constants
 local ListMenu = require("leonida_list_menu")
@@ -798,6 +800,18 @@ local FILL_BUCKME: Action = { text = "FILL BUCKME", done = "Moved %s to BuckMe."
     showsLimit = true, showsRoom = true,
     run = function(who, _a) return withdraw(who, BANK, amountOf(ALL), buckmeRoom()) end }
 
+-- Everything in the pocket goes to the account, except the amount picked.
+local KEEP_IN_POCKET: Action = { text = "KEEP IN POCKET", done = "Deposited %s.", amounts = { 500, 1000, 2500, 5000, 10000 }, accent = "cash",
+    rowLabel = function(a) return "KEEP " .. money(a) end,
+    run = function(who, a)
+        local have = balance(WALLET)
+        if have == nil then return MSG_UNREADABLE, 0 end
+        if have <= a then return "You have " .. money(have) .. " in your pocket. Nothing to deposit.", 0 end
+        local why, moved = deposit(who, WALLET, have - a)
+        if why then return why, moved end
+        return nil, moved, "Deposited " .. money(moved) .. ". " .. money(have - moved) .. " stays in your pocket."
+    end }
+
 -- BUCKME LIMIT: pick the story's limit for this save, or AUTOMATIC.
 local AUTO = -2
 local TIER_ROWS = { BUCKME_TIERS[1], BUCKME_TIERS[2], BUCKME_TIERS[3], BUCKME_TIERS[4], AUTO }
@@ -828,7 +842,7 @@ local BUCKME_LIMIT_PICK: Action = {
 -- The first list: a few headings, each opening its own short list (then BACK).
 type Group = { text: string, accent: string?, items: { Action } }
 local GROUPS: { Group } = {
-    { text = "QUICK", items = { DEPOSIT_ALL_CASH, DEPOSIT_ALL_BUCKME, FILL_POCKET, FILL_BUCKME } },
+    { text = "QUICK", items = { DEPOSIT_ALL_CASH, DEPOSIT_ALL_BUCKME, KEEP_IN_POCKET, FILL_POCKET, FILL_BUCKME } },
     { text = "CASH AND BUCKME", items = { DEPOSIT_CASH, WITHDRAW_CASH, FROM_BUCKME, TO_BUCKME } },
     { text = "ACCOUNT", items = { SEND, HISTORY, BUCKME_LIMIT_PICK } },
 }
@@ -1395,9 +1409,13 @@ local function phoneNotice(body: string): boolean
     vise.log("[leonida] phone notification not available, using a notice: " .. tostring(id))
     return false
 end
+local newsPlayer: string? = nil -- who is being played, and since when
+local newsSince = 0
 local function checkNews(now: number)
-    if not ready or quiet or next(news) == nil or now < loadedAt + INTRO_DELAY then return end
+    if not ready then return end
     local who = whoAmI()
+    if who ~= newsPlayer then newsPlayer, newsSince = who, now end
+    if quiet or next(news) == nil or now < math.max(loadedAt, newsSince) + NEWS_DELAY then return end
     local amount = if who then news[who] else nil
     if who == nil or amount == nil then return end
     news[who] = nil
@@ -1730,12 +1748,310 @@ local function linkTick()
 end
 -- [/vice-living-link]
 
+------------------------------------------------------------------ phone app
+-- The Leonida Account tile on the phone's home screen: both balances, the nearest open bank
+-- and the last transactions. It only shows; money moves at a teller. The page is drawn with
+-- VISE's ui_kit into a picture of our own, which is put on the handset's screen while the app
+-- is open and taken off when it closes. How to do that (render target, hand, controls to hold,
+-- giving the screen back) follows Vice Living's phone script, a fork of phone-kit (MIT).
+local Phone = { shown = false }
+do
+    local W, H = 690, 1206      -- the handset's screen, pixels
+    local FORMAT = 28
+    local HAND_WAIT = 8         -- seconds the phone may take to reach the hand
+    local WARM_DRAWS = 3        -- draws before our picture goes on the handset
+    local SETTLE = 0.5          -- seconds our picture is kept after the game's screen is back
+    local BLOCK_AFTER = 0.3     -- the closing press must not reach the phone
+    local RETRY = 5             -- seconds between tries to add the tile
+    -- the controls the phone's own screens react to
+    local CONTROLS = {
+        0x911CB09E, 0x0DC15ADD, 0x6319DB71, 0x4403F97F, 0xB1DA5574, 0x05CA7C52, 0xAD7FCC5B, 0x1AF81D9E,
+        0xA65EBAB4, 0x65F9EC5B, 0x82A9B758, 0xDEB34313, 0x43DBF61F, 0x37933367, 0xC7B5340A, 0x308588E6,
+        0x22A3B800, 0x156F7119, 0xD596CFB0, 0x771D6E13, 0x7C0162C0, 0x4CF871D0,
+    }
+    local BUTTONS = {
+        back = { pad = "B", keys = { "R", "BACKSPACE" } },
+        left = { pad = "DPAD_LEFT", keys = { "LEFT" } },
+        right = { pad = "DPAD_RIGHT", keys = { "RIGHT" } },
+    }
+    local BG, CARD, CARD_ON = { 13, 15, 21, 1 }, { 24, 28, 38, 1 }, { 33, 44, 48, 1 }
+    local WHITE, MUTED, GREEN, PINK = { 240, 242, 248, 1 }, { 150, 158, 176, 1 }, { 46, 204, 113, 1 }, { 255, 105, 150, 1 }
+
+    local api: any = if type(vise.gameui) == "table" then (vise.gameui :: any).phone else nil
+    local usable = PHONE_APP and UI ~= nil and type(api) == "table" and type(api.app_add) == "function"
+        and type(api.app_poll) == "function" and type(api.is_open) == "function"
+    local tile: number? = nil
+    local iconKey: string? = nil
+    local nextTry, saidWhy = 0, false
+    local openedAt, blockFor = 0, 0
+    local shownWho: string? = nil   -- whose transactions are listed
+    local page: any = nil           -- what the page says, read again twice a second
+    local nextRead = 0
+    local held: { [string]: boolean } = {}
+    local rt: any = {}              -- id, entity, original, attached, draws, settle
+
+    local function log(text: string) vise.log("[leonida] phone app: " .. text) end
+    local function alive(e: any): boolean return type(e) == "string" and N.handle_valid(e) end
+    local function hold()
+        for _, c in CONTROLS do pcall(N.call, "PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", 0, c, false) end
+    end
+    -- true once per press
+    local function pressed(name: string): boolean
+        local b = BUTTONS[name]
+        local ok, down = pcall(vise.input.pad_is_down, b.pad)
+        local now = ok and down == true
+        for _, k in b.keys do
+            local ok2, down2 = pcall(vise.input.is_down, k)
+            if ok2 and down2 then now = true end
+        end
+        local new = now and not held[name]
+        held[name] = now
+        return new
+    end
+
+    local function addTile(now: number)
+        if now < nextTry then return end
+        nextTry = now + RETRY
+        if iconKey == nil then
+            local ok, key = pcall(vise.gameui.picture_load, "leonida_account/phone.png", "leonida_phone")
+            if ok and type(key) == "string" then iconKey = key end
+        end
+        local ok, id, why = pcall(api.app_add, "leonida_account", "Leonida Account", iconKey)
+        if ok and type(id) == "number" then
+            tile = id
+            log("on the home screen")
+        elseif not saidWhy then
+            saidWhy = true
+            log("tile not taken yet (" .. tostring(if ok then why else id) .. "), asking again")
+        end
+    end
+
+    local function handset(): string?
+        local ped = me()
+        if ped == nil then return nil end
+        local model = call("MOBILE::_GET_MOBILE_PHONE_MODEL_FOR_PED", "h->u32", ped)
+        if type(model) ~= "number" or model == 0 then return nil end
+        for _, hand in { "ENTITY::_GET_ENTITY_ATTACHED_TO_PED_RIGHT_HAND", "ENTITY::_GET_ENTITY_ATTACHED_TO_PED_LEFT_HAND" } do
+            local e = call(hand, "h->h", ped)
+            if alive(e) and call("ENTITY::GET_ENTITY_MODEL", "h->u32", e) == model then return e end
+        end
+        return nil
+    end
+    local function setScreen(e: string, id: number)
+        return N.call("GRAPHICS::_UPDATE_RENDER_TARGET_ON_ENTITY", "h,i32,i32->i32", e, 0, id)
+    end
+    local function free()
+        if rt.id then pcall(N.call, "GRAPHICS::_DEALLOCATE_RENDER_TARGET", "i32->", rt.id) end
+        rt = {}
+    end
+    -- The game's own screen goes back on the handset first, our picture is let go a moment
+    -- later (the game draws a frame or two behind). Nothing waits on this.
+    local function giveBack(now: number)
+        if rt.id == nil then return end
+        if rt.settle == nil then
+            if rt.attached and alive(rt.entity) then pcall(setScreen, rt.entity, rt.original) end
+            rt.attached = false
+            rt.settle = now + SETTLE
+        elseif now >= rt.settle then
+            free()
+        end
+    end
+
+    function Phone.close(why: string)
+        if not Phone.shown then return end
+        Phone.shown = false
+        page = nil
+        blockFor = vise.time.clock() + BLOCK_AFTER
+        if type(api.overlay_set) == "function" then pcall(api.overlay_set, tile, false) end
+        giveBack(vise.time.clock())
+        log("closed (" .. why .. ")")
+    end
+
+    local function open(now: number)
+        Phone.shown = true
+        openedAt, nextRead, page, shownWho = now, 0, nil, nil
+        rt.settle = nil -- opened again before the last picture was let go: use it again
+        for name in BUTTONS do held[name] = true end -- a button still down is no press here
+        hideHint()
+        if type(api.overlay_set) == "function" then pcall(api.overlay_set, tile, true, "Leonida Account") end
+        log("opened")
+    end
+
+    -- What the page says
+    local function read()
+        local who = whoAmI()
+        if not ready then page = { message = "Load a story save first." } return end
+        if who == nil or NAMES[who] == nil then page = { message = "Not available for this character." } return end
+        local people = { who }
+        local other = otherOf(who)
+        if other and accounts[other] ~= nil then table.insert(people, other) end
+        if shownWho == nil or not table.find(people, shownWho) then shownWho = who end
+        local cards = {}
+        for _, p in people do
+            table.insert(cards, { who = p, name = NAMES[p], amount = money(accounts[p] or 0) })
+        end
+        local rows = {}
+        for _, line in historyLines(shownWho :: string, HISTORY_ROWS) do
+            local what, amount = line:match("^(.-) ([+-]%$.*)$")
+            table.insert(rows, { what = what or line, amount = amount or "" })
+        end
+        local bankText = "No open bank known yet"
+        local ped = me()
+        if ped then
+            local x, y = call("ENTITY::GET_ENTITY_COORDS", "h,b->v3", ped, false)
+            if type(x) == "number" then
+                local b, d = nearestOpenBank(x, y, nil :: any)
+                if b then bankText = b.name .. ", " .. b.area .. "  (" .. distanceText(d) .. ")" end
+            end
+        end
+        page = { people = people, cards = cards, rows = rows, bank = bankText }
+    end
+
+    -- In ui_kit units: 1080 high, as wide as the handset's shape (about 618)
+    local function drawPage()
+        local D = UI.draw
+        local w, h = D.width(), D.height()
+        local left, right = 34, w - 34
+        D.rect(0, 0, w, h, BG)
+        D.text("Leonida Account", left, 62, { size = 42, face = "bold", color = WHITE })
+        D.rect(left, 122, 64, 5, GREEN)
+        local p = page
+        if p == nil then return end
+        if p.message then
+            D.text(p.message, left, 180, { size = 30, color = WHITE, wrap = right - left })
+            D.text("B / R  Back", left, h - 62, { size = 24, color = MUTED })
+            return
+        end
+        local y = 150
+        for _, c in p.cards do
+            local on = c.who == shownWho
+            D.rect(left, y, right - left, 104, if on then CARD_ON else CARD)
+            if on then D.rect(left, y, 6, 104, GREEN) end
+            D.text(c.name, left + 24, y + 12, { size = 24, color = MUTED })
+            D.text(c.amount, left + 24, y + 42, { size = 44, face = "bold", color = WHITE, max_width = right - left - 48 })
+            y += 116
+        end
+        y += 8
+        D.text("Nearest open bank", left, y, { size = 22, color = MUTED })
+        D.text(p.bank, left, y + 28, { size = 26, color = WHITE, max_width = right - left })
+        y += 84
+        D.text((NAMES[shownWho or ""] or "") .. "'s last transactions", left, y, { size = 22, color = MUTED })
+        y += 36
+        if #p.rows == 0 then D.text("No transactions yet", left, y, { size = 26, color = WHITE }) end
+        for _, r in p.rows do
+            local used = D.text(r.amount, right, y, { size = 26, align = "right",
+                color = if r.amount:sub(1, 1) == "+" then GREEN else PINK })
+            D.text(r.what, left, y, { size = 26, color = WHITE, max_width = right - left - used - 16 })
+            y += 46
+        end
+        D.text("B / R  Back", left, h - 62, { size = 24, color = MUTED })
+        if #p.people > 1 then
+            D.text("< >  Switch", right, h - 62, { size = 24, color = MUTED, align = "right" })
+        end
+    end
+
+    local function render(now: number, dt: number)
+        local e = handset()
+        if e == nil then
+            if not rt.attached and now - openedAt < HAND_WAIT then return end
+            error("the phone is not in the hand")
+        end
+        if rt.id and rt.entity ~= e then
+            if rt.attached and alive(rt.entity) then error("the phone changed") end
+            free()
+        end
+        if rt.id == nil then
+            local id = N.call("GRAPHICS::_ALLOCATE_RENDER_TARGET", "i32,i32,i32,b->i32", W, H, FORMAT, false)
+            if type(id) ~= "number" or id <= 0 then error("no picture for the screen") end
+            rt = { id = id, entity = e, draws = 0 }
+        end
+        if rt.draws >= WARM_DRAWS and not rt.attached then
+            local own = N.call("HUD::_GET_ENTITY_RENDER_TARGET_ID", "h,i32->i32", e, 0)
+            if type(own) ~= "number" or own <= 0 then error("the phone has no screen") end
+            if own ~= rt.id then rt.original = own end
+            if rt.original == nil then error("the phone has no screen of its own") end
+            rt.attached = true
+            setScreen(e, rt.id)
+        end
+        local D = UI.draw
+        local normal = N.call("HUD::GET_DEFAULT_SCRIPT_RENDERTARGET_RENDER_ID", "->i32")
+        D.begin_frame(dt)
+        if D.backend() ~= "game" then
+            D.end_frame()
+            error("VISE can't draw with the game here")
+        end
+        local sw, sh = D.width(), D.height()
+        D.set_screen(W, H)
+        N.call("HUD::SET_TEXT_RENDER_ID", "i32->", rt.id)
+        local ok, why = pcall(drawPage)
+        N.call("HUD::SET_TEXT_RENDER_ID", "i32->", normal) -- always back to the game's screen
+        D.set_screen(sw, sh)
+        D.end_frame()
+        if not ok then error(why) end
+        rt.draws += 1
+    end
+
+    local function tick(now: number, dt: number)
+        if tile == nil then addTile(now) return end
+        local presses = api.app_poll(tile) -- always read, so an old press isn't kept
+        if now < blockFor then hold() end
+        local isOpen = api.is_open() == true
+        if not Phone.shown then
+            giveBack(now)
+            if not (isOpen and type(presses) == "number" and presses > 0) then return end
+            open(now)
+        end
+        if not isOpen then return Phone.close("phone put away") end
+        hold()
+        if pressed("back") then return Phone.close("back") end
+        local turn = pressed("left")
+        turn = pressed("right") or turn
+        if turn and page and page.people and #page.people > 1 then
+            shownWho = if shownWho == page.people[1] then page.people[2] else page.people[1]
+            nextRead = 0
+        end
+        if now >= nextRead then
+            nextRead = now + 0.5
+            read()
+        end
+        render(now, dt)
+    end
+
+    function Phone.tick(dt: number)
+        if not usable or UI == nil then
+            Phone.close("drawing is off")
+            return
+        end
+        local now = vise.time.clock()
+        local ok, why = pcall(tick, now, dt)
+        if ok then return end
+        if Phone.shown then
+            Phone.close(tostring(why))
+            showHint("The phone app closed: it couldn't use the phone's screen. Your accounts are fine.")
+        elseif not saidWhy then
+            saidWhy = true
+            log(tostring(why))
+        end
+    end
+
+    function Phone.unload(reason: string)
+        if not usable then return end
+        pcall(Phone.close, "unloading")
+        if reason == "shutdown" then return end
+        if rt.attached and alive(rt.entity) then pcall(setScreen, rt.entity, rt.original) end
+        free()
+        if tile then pcall(api.app_remove, tile) end
+        if iconKey then pcall(vise.gameui.picture_release, iconKey) end
+    end
+end
+
 ------------------------------------------------------------------ main loop
 vise.log("[leonida] Leonida Account " .. VERSION .. " loaded: BuckMe limit " .. (if BUCKME_LIMIT > 0 then money(BUCKME_LIMIT) else "automatic"))
 
 -- When the script reloads or is removed, don't leave the menu on screen
 if type(vise.on_unload) == "function" then
-    pcall(vise.on_unload, function(_reason: string)
+    pcall(vise.on_unload, function(reason: string)
+        Phone.unload(reason)
         menu = nil
         hidePanel()
         hideHint()
@@ -1763,6 +2079,7 @@ vise.on_tick(function(_dt: number)
         debit = nil -- the loaded save has the BuckMe and the account from before it
         debitNative = true -- a load puts BuckMe's books right again
         if menu then closeMenu() end
+        Phone.close("another save")
         promptId, teller = nil, nil -- loading a save removes the game's prompts
         vise.log("[leonida] save read (generation " .. tostring(gen) .. "): " .. (if ready then encode() else "unreadable"))
         -- With a fixed limit set, drop a limit learned earlier in automatic mode, so that
@@ -1801,10 +2118,11 @@ vise.on_tick(function(_dt: number)
     end
     if menu then blockUntil = clockNow + BLOCK_AFTER_CLOSE end
     if clockNow < blockUntil then blockControls() end
-    hintTick(clockNow)
+    Phone.tick(_dt)
+    if not Phone.shown then hintTick(clockNow) end
     if GameUI then pcall(GameUI.update) end
     -- The panel is drawn only while the menu or a hint is up (ui_kit draws every frame)
-    if UI and (panel or hintPanel) then
+    if UI and (panel or hintPanel) and not Phone.shown then
         local ok, why = pcall(UI.tick, _dt)
         if not ok then
             vise.log("[leonida] panel draw failed: " .. tostring(why))

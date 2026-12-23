@@ -1,10 +1,10 @@
-# Leonida Account 0.4.9
+# Leonida Account 0.5.0
 
 **A personal bank account for Jason and Lucia, at the bank teller's counter.**
 
 | | |
 |---|---|
-| **Version** | 0.4.9 |
+| **Version** | 0.5.0 |
 | **Game** | GTA VI 1.0.2.1, offline story mode |
 | **Tested on** | VODKA 0.9.1, VISE 0.9.8, Vice Living 1.17, keyboard and Xbox controller |
 | **Needs** | VISE 0.8.0 or newer, with its `scripts\lib` files (0.9.7 or newer recommended) |
@@ -27,7 +27,9 @@ The game limits how much money you can hold: $20,000 in your pocket, and a BuckM
 - **Banks on the map:** a $ sign at the door of each bank branch (12 of them), in the colours of the game's shop signs. Like the game's own shops, a sign shows when you come near and stays out of the quick navigation. They have their own **Leonida Banks** filter row on the pause map.
 - **Small notices:** when a save loads, a small notice at the top right says the mod is ready. Notices come one at a time, go away by themselves and never take your controls.
 - **Waypoint to an open branch:** at a bank with no teller inside (closed, or no counter), a notice names the nearest branch that has one and puts your map waypoint (with its GPS route) there. It is taken off when you arrive. A waypoint you set yourself is never replaced.
-- **"Lucia sent you $500":** the next time you play the character who got the money, a phone notification says so.
+- **"Lucia sent you $500":** 20 seconds after you switch to the character who got the money, a phone notification says so.
+- **Phone app:** the Leonida Account tile on the phone shows both balances, the nearest open bank and the last 10 transactions. Left / Right switches between Jason and Lucia, B (or R) goes back. It only shows: money moves at a teller. `PHONE_APP = false` in the script turns it off.
+- **KEEP IN POCKET** (under QUICK): pick how much stays in your pocket, the rest goes to your account.
 - **Vice Living link:** with Vice Living 1.13 or newer, what your pocket cash and BuckMe can't pay for is paid from your account, and business income BuckMe can't hold goes into it. See *With Vice Living* below.
 - **The game's own BuckMe limit:** with VISE 0.9.1 or newer, ACCOUNT TO BUCKME (and FILL BUCKME) asks the game how much more BuckMe holds and puts in exactly that. No limit to pick.
 - **BuckMe limit per save (older VISE):** pick your story limit at the teller under **BUCKME LIMIT** ($15,000 / $100,000 / $500,000 / $2,000,000, chapters 1 to 4), or leave it on automatic.
@@ -58,7 +60,7 @@ The game limits how much money you can hold: $20,000 in your pocket, and a BuckM
 1. Copy `scripts\leonida_account.luau` into your game's `scripts` folder.
 2. Copy `scripts\lib\leonida_list_menu.luau` into your game's `scripts\lib` folder.
 3. Copy the `scripts\leonida_account` folder (the pictures for the map signs and the map row) into your game's `scripts` folder.
-4. Start the game. Your `vise.log` should show `[leonida] Leonida Account 0.4.9 loaded`.
+4. Start the game. Your `vise.log` should show `[leonida] Leonida Account 0.5.0 loaded`.
 5. Walk up to a bank teller.
 
 Updating from 0.3.0: copy the files over the old ones. Your balances stay. If Vice Living's installer had added its link block to your old `leonida_account.luau`, the new file replaces it: 0.4.0 answers Vice Living by itself, and Vice Living's installer leaves it alone.
@@ -112,6 +114,11 @@ Works with Vice Living 1.13 or newer (see *With Vice Living*), but doesn't need 
 - Menus look mixed up after switching: set `MENU_SWITCH_DELAY = 0.25` (or `0.4`).
 
 ## Changes
+
+### 0.5.0
+- New: **the Leonida Account app on the phone:** both balances, the nearest open bank and the last 10 transactions.
+- New: **KEEP IN POCKET** under QUICK.
+- The "Lucia sent you $500" notification now comes 20 seconds after you switch character.
 
 ### 0.4.9
 - Safer: **BUCKME TO ACCOUNT (and DEPOSIT ALL BUCKME) goes through the game's own BuckMe transaction** with VISE 0.9.7 or newer. The money is added to your account only once BuckMe has really gone down, usually well under a second. If the game refuses, nothing moves and the next try uses the way from before.
