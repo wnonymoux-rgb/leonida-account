@@ -1790,8 +1790,13 @@ local function phoneApp() -- a function of its own: Luau allows 200 locals in on
         left = { pad = "DPAD_LEFT", keys = { "LEFT" } },
         right = { pad = "DPAD_RIGHT", keys = { "RIGHT" } },
         pick = { pad = "A", keys = { "RETURN", "SPACE" } },
-        back = { pad = "B", keys = { "R", "BACKSPACE" } },
+        back = { pad = "B", keys = { "CTRL", "BACKSPACE", "R" } }, -- Ctrl: the phone's own EXIT key
     }
+    local onKeys = false        -- played with the keyboard: the last press decides
+    local function nameOf(button: string): string
+        if button == "pick" then return if onKeys then "Space" else "A" end
+        return if onKeys then "Ctrl" else "B"
+    end
     local REPEAT_DELAY, REPEAT_EVERY = 0.35, 0.09
     local SAY_SECONDS = 4
     local BG, CARD, ROW_ON = { 13, 15, 21, 1 }, { 27, 32, 43, 1 }, { 46, 38, 56, 1 }
@@ -1818,21 +1823,32 @@ local function phoneApp() -- a function of its own: Luau allows 200 locals in on
     local function hold()
         for _, c in CONTROLS do pcall(N.call, "PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", 0, c, false) end
     end
-    -- true once per press (and again while a direction is held)
-    local function pressed(name: string, now: number): boolean
+    -- Held down now, on the controller or the keyboard
+    local function isPressed(name: string): boolean
         local b = BUTTONS[name]
         local ok, down = pcall(vise.input.pad_is_down, b.pad)
-        local isDown = ok and down == true
+        if ok and down == true then
+            onKeys = false
+            return true
+        end
         for _, k in b.keys do
             local ok2, down2 = pcall(vise.input.is_down, k)
-            if ok2 and down2 then isDown = true end
+            if ok2 and down2 == true then
+                onKeys = true
+                return true
+            end
         end
+        return false
+    end
+    -- true once per press (and again while a direction is held)
+    local function pressed(name: string, now: number): boolean
+        local isDown = isPressed(name)
         local again = held[name]
         if not isDown then
             held[name] = nil
             return false
         elseif again == nil then
-            held[name] = if b.rep then now + REPEAT_DELAY else math.huge
+            held[name] = if BUTTONS[name].rep then now + REPEAT_DELAY else math.huge
             return true
         elseif now >= again then
             held[name] = now + REPEAT_EVERY
@@ -2004,7 +2020,7 @@ local function phoneApp() -- a function of its own: Luau allows 200 locals in on
             end
             if b then
                 row(b.name .. ", " .. b.area, distanceText(d), gps(b, d), false, PINK)
-                p.note = if route and route.bank == b and waypointIsOurs(b) then "GPS is on. Press A to turn it off." else "Press A on the bank to set the GPS."
+                p.note = if route and route.bank == b and waypointIsOurs(b) then "GPS is on. Press %s to turn it off." else "Press %s on the bank to set the GPS."
             else
                 line("None known yet", "")
             end
@@ -2104,11 +2120,12 @@ local function phoneApp() -- a function of its own: Luau allows 200 locals in on
                 y += ROW_H
             end
         end
-        if p.note and said == nil then D.text(p.note, left, y + 8, { size = 21, color = MUTED }) end
+        if p.note and said == nil then D.text((p.note:gsub("%%s", nameOf("pick"))), left, y + 8, { size = 21, color = MUTED }) end
         if said then
             D.text(said.text, left, h - 138, { size = 25, color = if said.isError then PINK else GREEN, wrap = right - left })
         end
-        D.text(if #p.picks > 0 then "A  Select     B  Back" else "B  Back", left, h - 56, { size = 22, color = MUTED })
+        local back = nameOf("back") .. "  Back"
+        D.text(if #p.picks > 0 then nameOf("pick") .. "  Select     " .. back else back, left, h - 56, { size = 22, color = MUTED })
         if p.turn then D.text("< >  Switch", right, h - 56, { size = 22, color = MUTED, align = "right" }) end
     end
 
@@ -2161,6 +2178,9 @@ local function phoneApp() -- a function of its own: Luau allows 200 locals in on
         local isOpen = api.is_open() == true
         if not Phone.shown then
             giveBack(now)
+            if isOpen then -- on the phone's own screens: see which one is used, for the button names
+                for name in BUTTONS do isPressed(name) end
+            end
             if not (isOpen and type(presses) == "number" and presses > 0) then return end
             open(now)
         end
