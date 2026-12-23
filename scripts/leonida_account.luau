@@ -1,5 +1,5 @@
 --!strict
--- Leonida Account v0.4.7 - banking at the bank teller's counter.
+-- Leonida Account v0.4.8 - banking at the bank teller's counter.
 -- Jason and Lucia each have their own account; balances live inside the story save.
 -- Walk up to a bank teller and the game's own prompt shows: [F] BANK ACCOUNT.
 -- Pressing it opens the game's list menu; a panel under your money (top right) shows
@@ -31,7 +31,7 @@ local TELLER_RANGE = 2.6     -- metres to the teller (behind the counter)
 local PROMPT_HEIGHT = -0.2
 local NOTICE_SECONDS = 3     -- seconds a result or error stays on the panel
 local HISTORY_ROWS = 10      -- transactions shown in the HISTORY list
-local VERSION = "0.4.7"
+local VERSION = "0.4.8"
 local ACCENT_CASH = { 46, 204, 113, 1 }    -- panel stripe in the cash lists (r, g, b, a)
 local ACCENT_BUCKME = { 160, 110, 235, 1 } -- ... and in the BuckMe lists
 local HINT_SECONDS = 6       -- seconds a small notice stays up (one at a time, in turn)
@@ -280,6 +280,9 @@ local extra: { string } = {} -- save items this version doesn't know: written ba
 local learnedLimit: number? = nil -- BuckMe limit learned for this save ("L=" in the save)
 local chosenLimit: number? = nil -- BuckMe limit picked at the teller for this save ("C=")
 -- Last transactions, newest first ("T=" items): who.kind.amount[.other]
+-- Money sent to a character who hasn't been told yet ("N=" items: who.amount). Shown as a
+-- phone notification when that character is played next. Older versions keep it unchanged.
+local news: { [string]: number } = {}
 local HISTORY_MAX = 20
 local history: { string } = {}
 local generation = -1
@@ -290,6 +293,7 @@ local function encode(): string
     for who, amount in accounts do table.insert(parts, who .. "=" .. tostring(amount)) end
     if learnedLimit then table.insert(parts, "L=" .. tostring(learnedLimit)) end
     if chosenLimit then table.insert(parts, "C=" .. tostring(chosenLimit)) end
+    for who, amount in news do table.insert(parts, "N=" .. who .. "." .. tostring(amount)) end
     for _, entry in history do table.insert(parts, "T=" .. entry) end
     for _, item in extra do table.insert(parts, item) end
     return table.concat(parts, ";")
@@ -301,6 +305,7 @@ local function decode(payload: string?)
     learnedLimit = nil
     chosenLimit = nil
     table.clear(history)
+    table.clear(news)
     if payload == nil then return end
     local tag = payload:sub(1, 2)
     if tag ~= "B1" and tag ~= "B2" then return end
@@ -309,12 +314,15 @@ local function decode(payload: string?)
         local limit = item:match("^L=(%d+)$")
         local chosen = item:match("^C=(%d+)$")
         local entry = item:match("^T=(.+)$")
+        local newsWho, newsAmount = item:match("^N=(0x%x+)%.(%d+)$")
         if who then
             accounts[who] = tonumber(amount) or 0
         elseif limit then
             learnedLimit = tonumber(limit)
         elseif chosen then
             chosenLimit = tonumber(chosen)
+        elseif newsWho then
+            news[newsWho] = tonumber(newsAmount) or 0
         elseif entry then
             if #history < HISTORY_MAX then table.insert(history, entry) end
         elseif item ~= "B1" and item ~= "B2" and item:sub(1, 1) ~= "@"
@@ -611,8 +619,11 @@ local function transfer(from: string, to: string, amount: number): (string?, num
     amount = math.min(amount, oldFrom)
     accounts[from] = oldFrom - amount
     accounts[to] = oldTo + amount
+    local oldNews = news[to]
+    news[to] = (oldNews or 0) + amount
     if not save() then
         accounts[from], accounts[to] = oldFrom, oldTo
+        news[to] = oldNews :: any
         return MSG_SAVE, 0
     end
     vise.log(string.format("[leonida] sent %s to %s, account %s", money(amount), NAMES[to] or to, money(accounts[from] or 0)))
@@ -1283,6 +1294,35 @@ local function checkIntro(now: number)
     showHint("Leonida Account " .. VERSION .. " loaded. Walk up to any bank teller to use your account.")
 end
 
+-- "Lucia sent you $500": the first time a character is played after money was sent to them.
+-- The game's own phone notification (VISE 0.9.7 and newer), else one of the mod's notices.
+local PHONE_SECONDS = 6
+local function cstr(text: string): buffer
+    local b = buffer.create(#text + 1)
+    buffer.writestring(b, 0, text)
+    return b
+end
+local function phoneNotice(body: string): boolean
+    local ok, id = pcall(N.call, "VISE::_PHONE_NOTIFY", "u32,buf,buf,buf,u32,u64,u32->u32",
+        0, cstr("Leonida Account"), cstr("Leonida Account"), cstr(body), 0, 0, PHONE_SECONDS * 1000)
+    if ok and type(id) == "number" and id > 0 then return true end
+    vise.log("[leonida] phone notification not available, using a notice: " .. tostring(id))
+    return false
+end
+local function checkNews(now: number)
+    if not ready or quiet or next(news) == nil or now < loadedAt + INTRO_DELAY then return end
+    local who = whoAmI()
+    local amount = if who then news[who] else nil
+    if who == nil or amount == nil then return end
+    news[who] = nil
+    saveOrRetry("money received notice")
+    if amount <= 0 then return end
+    local from = NAMES[otherOf(who) or ""] or "Someone"
+    local body = from .. " sent you " .. money(amount) .. ". It is in your bank account."
+    vise.log("[leonida] told " .. (NAMES[who] or who) .. ": " .. body)
+    if not phoneNotice(body) then showHint(body) end
+end
+
 -- Near a bank with no teller around (closed, or no counter inside): say to try another
 -- one. On foot, or in a car that has (nearly) stopped. Again only after leaving and
 -- coming back, and CLOSED_HINT_GAP seconds after the last one.
@@ -1692,6 +1732,7 @@ vise.on_tick(function(_dt: number)
         updateQuiet()
         scan()
         checkIntro(now)
+        checkNews(now)
         checkClosedBranch(now)
         -- Bank signs: a few seconds after a save load, once the map is up
         if blipsWanted and now >= loadedAt + 3 then placeBankBlips() end
