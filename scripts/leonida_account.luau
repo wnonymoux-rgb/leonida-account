@@ -166,6 +166,7 @@ local takeBack: ((who: string, amount: number, bucket: number) -> ())? = nil
 local WATCH_SECONDS = 60
 local watches: { { who: string, bucket: number, amount: number, base: number, untilAt: number } } = {}
 local nextWatch = 0
+local Phone: any = { shown = false, dots = {} } -- the phone app, filled in further down
 local pendingNotice: string? = nil -- shown on the panel (or as a notice) on the next tick
 
 local function checkWatches(now: number)
@@ -483,14 +484,14 @@ end
 
 ------------------------------------------------------------------ rules
 -- If something stands in the way, returns the text to show on the panel.
-local function blocked(): string?
+local function blocked(onPhone: boolean?): string?
     if not ready then return "The bank is unavailable right now." end
     if call("VISE::_IS_MISSION_ACTIVE", "->b") ~= false then return "Not available during a mission." end
     local ped = me()
     if ped == nil then return "The bank is unavailable right now." end
     local wanted = call("PLAYER::GET_PLAYER_WANTED_LEVEL", "h->i32", ped)
     if type(wanted) == "number" and wanted > 0 then return "Not available while wanted." end
-    if call("WEAPON::IS_PED_ARMED", "h,i32->b", ped, 6) == true then return "Put your weapon away." end
+    if not onPhone and call("WEAPON::IS_PED_ARMED", "h,i32->b", ped, 6) == true then return "Put your weapon away." end
     return nil
 end
 
@@ -1019,6 +1020,8 @@ debitDone = function(who: string, text: string, isError: boolean)
     local m = menu
     if m and m.who == who and not m.locked then
         notify(text, isError)
+    elseif Phone.shown then
+        Phone.say(text, isError)
     elseif isError then
         pendingNotice = text
     end
@@ -1425,6 +1428,7 @@ local function checkNews(now: number)
     local body = from .. " sent you " .. money(amount) .. ". It is in your bank account."
     vise.log("[leonida] told " .. (NAMES[who] or who) .. ": " .. body)
     if not phoneNotice(body) then showHint(body) end
+    if not Phone.shown then Phone.dots[who] = true end -- red dot on the app until it is opened
 end
 
 -- Near a bank with no teller around (closed, or no counter inside): say to try another
@@ -1448,7 +1452,7 @@ resetNoTeller()
 
 -- The waypoint on a branch with a teller (one at a time). It is the game's own map waypoint
 -- (the one you set on the pause map), so it shows a GPS route like yours does.
-local route: { bank: Bank, untilAt: number }? = nil
+local route: { bank: Bank, untilAt: number, asked: boolean }? = nil
 -- true while the waypoint is still the one we set (you haven't moved it).
 local function waypointIsOurs(b: Bank): boolean
     if call("MAP::IS_WAYPOINT_ACTIVE", "->b") ~= true then return false end
@@ -1464,9 +1468,11 @@ local function stopRoute(): boolean -- true: our waypoint was there and is taken
     pcall(N.call, "MAP::SET_WAYPOINT_OFF", "->")
     return true
 end
-local function startRoute(b: Bank, now: number): boolean
-    -- your own waypoint stays
-    if not stopRoute() and call("MAP::IS_WAYPOINT_ACTIVE", "->b") ~= false then return false end
+-- asked: picked in the phone app, so it may replace your own waypoint, and it stays longer.
+local function startRoute(b: Bank, now: number, asked: boolean?): boolean
+    -- otherwise your own waypoint stays, and so does one picked in the phone app
+    if not asked and route and route.asked and waypointIsOurs(route.bank) then return false end
+    if not stopRoute() and not asked and call("MAP::IS_WAYPOINT_ACTIVE", "->b") ~= false then return false end
     -- three separate numbers and a flag (not a packed position), see VISE's notes on 1.0.2.1
     local ok, why = pcall(N.call, "HUD::_SET_NEW_WAYPOINT_AT_COORD", "f32,f32,f32,i32->", b.x, b.y, b.z, 0)
     if not ok then
@@ -1474,7 +1480,7 @@ local function startRoute(b: Bank, now: number): boolean
         GPS_TO_OPEN_BANK = false
         return false
     end
-    route = { bank = b, untilAt = now + GPS_MINUTES * 60 }
+    route = { bank = b, untilAt = now + (if asked then 60 else GPS_MINUTES) * 60, asked = asked == true }
     return true
 end
 -- The nearest branch not known to be without a teller (not the one you are at).
@@ -1749,13 +1755,13 @@ end
 -- [/vice-living-link]
 
 ------------------------------------------------------------------ phone app
--- The Leonida Account tile on the phone's home screen: both balances, the nearest open bank
--- and the last transactions. It only shows; money moves at a teller. The page is drawn with
+-- The Leonida Account tile on the phone's home screen: balances, BuckMe transfers, sending to
+-- the other character, the last transactions and a waypoint to the nearest open bank. Cash
+-- only moves at a teller. The transfers are the same ones as at the teller. Drawn with
 -- VISE's ui_kit into a picture of our own, which is put on the handset's screen while the app
 -- is open and taken off when it closes. How to do that (render target, hand, controls to hold,
 -- giving the screen back) follows Vice Living's phone script, a fork of phone-kit (MIT).
-local Phone = { shown = false }
-do
+local function phoneApp() -- a function of its own: Luau allows 200 locals in one
     local W, H = 690, 1206      -- the handset's screen, pixels
     local FORMAT = 28
     local HAND_WAIT = 8         -- seconds the phone may take to reach the hand
@@ -1769,13 +1775,20 @@ do
         0xA65EBAB4, 0x65F9EC5B, 0x82A9B758, 0xDEB34313, 0x43DBF61F, 0x37933367, 0xC7B5340A, 0x308588E6,
         0x22A3B800, 0x156F7119, 0xD596CFB0, 0x771D6E13, 0x7C0162C0, 0x4CF871D0,
     }
-    local BUTTONS = {
-        back = { pad = "B", keys = { "R", "BACKSPACE" } },
+    -- rep: held down, it goes on
+    local BUTTONS: { [string]: any } = {
+        up = { pad = "DPAD_UP", keys = { "UP" }, rep = true },
+        down = { pad = "DPAD_DOWN", keys = { "DOWN" }, rep = true },
         left = { pad = "DPAD_LEFT", keys = { "LEFT" } },
         right = { pad = "DPAD_RIGHT", keys = { "RIGHT" } },
+        pick = { pad = "A", keys = { "RETURN", "SPACE" } },
+        back = { pad = "B", keys = { "R", "BACKSPACE" } },
     }
-    local BG, CARD, CARD_ON = { 13, 15, 21, 1 }, { 24, 28, 38, 1 }, { 33, 44, 48, 1 }
-    local WHITE, MUTED, GREEN, PINK = { 240, 242, 248, 1 }, { 150, 158, 176, 1 }, { 46, 204, 113, 1 }, { 255, 105, 150, 1 }
+    local REPEAT_DELAY, REPEAT_EVERY = 0.35, 0.09
+    local SAY_SECONDS = 4
+    local BG, CARD, ROW_ON = { 13, 15, 21, 1 }, { 27, 32, 43, 1 }, { 46, 38, 56, 1 }
+    local WHITE, MUTED = { 240, 242, 248, 1 }, { 150, 158, 176, 1 }
+    local GREEN, PURPLE, PINK = { 46, 204, 113, 1 }, { 176, 130, 245, 1 }, { 255, 105, 160, 1 }
 
     local api: any = if type(vise.gameui) == "table" then (vise.gameui :: any).phone else nil
     local usable = PHONE_APP and UI ~= nil and type(api) == "table" and type(api.app_add) == "function"
@@ -1784,10 +1797,13 @@ do
     local iconKey: string? = nil
     local nextTry, saidWhy = 0, false
     local openedAt, blockFor = 0, 0
-    local shownWho: string? = nil   -- whose transactions are listed
+    local shownWho: string? = nil   -- whose transactions HISTORY lists
+    local trail: { any } = {}       -- the open pages, home first: { id, row }
     local page: any = nil           -- what the page says, read again twice a second
     local nextRead = 0
-    local held: { [string]: boolean } = {}
+    local said: any = nil           -- the last result: text, isError, untilAt
+    local held: { [string]: any } = {} -- button -> when it repeats (math.huge: not)
+    local dotOn, nextDot = false, 0
     local rt: any = {}              -- id, entity, original, attached, draws, settle
 
     local function log(text: string) vise.log("[leonida] phone app: " .. text) end
@@ -1795,18 +1811,36 @@ do
     local function hold()
         for _, c in CONTROLS do pcall(N.call, "PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", 0, c, false) end
     end
-    -- true once per press
-    local function pressed(name: string): boolean
+    -- true once per press (and again while a direction is held)
+    local function pressed(name: string, now: number): boolean
         local b = BUTTONS[name]
         local ok, down = pcall(vise.input.pad_is_down, b.pad)
-        local now = ok and down == true
+        local isDown = ok and down == true
         for _, k in b.keys do
             local ok2, down2 = pcall(vise.input.is_down, k)
-            if ok2 and down2 then now = true end
+            if ok2 and down2 then isDown = true end
         end
-        local new = now and not held[name]
-        held[name] = now
-        return new
+        local again = held[name]
+        if not isDown then
+            held[name] = nil
+            return false
+        elseif again == nil then
+            held[name] = if b.rep then now + REPEAT_DELAY else math.huge
+            return true
+        elseif now >= again then
+            held[name] = now + REPEAT_EVERY
+            return true
+        end
+        return false
+    end
+    -- The red dot on the tile: money was sent to the character being played (VISE 0.9.8)
+    local function dotTick(now: number)
+        if now < nextDot or type(api.app_dot) ~= "function" then return end
+        nextDot = now + 0.5
+        local want = Phone.dots[whoAmI() or ""] == true
+        if want == dotOn then return end
+        local ok, done = pcall(api.app_dot, tile, want)
+        if ok and done == true then dotOn = want end
     end
 
     local function addTile(now: number)
@@ -1860,7 +1894,7 @@ do
     function Phone.close(why: string)
         if not Phone.shown then return end
         Phone.shown = false
-        page = nil
+        page, said = nil, nil
         blockFor = vise.time.clock() + BLOCK_AFTER
         if type(api.overlay_set) == "function" then pcall(api.overlay_set, tile, false) end
         giveBack(vise.time.clock())
@@ -1869,85 +1903,210 @@ do
 
     local function open(now: number)
         Phone.shown = true
-        openedAt, nextRead, page, shownWho = now, 0, nil, nil
+        openedAt, nextRead, page, shownWho, said = now, 0, nil, nil, nil
+        trail = { { id = "home", row = 1 } }
         rt.settle = nil -- opened again before the last picture was let go: use it again
-        for name in BUTTONS do held[name] = true end -- a button still down is no press here
+        for name in BUTTONS do held[name] = math.huge end -- a button still down is no press here
         hideHint()
+        Phone.dots[whoAmI() or ""] = nil
         if type(api.overlay_set) == "function" then pcall(api.overlay_set, tile, true, "Leonida Account") end
         log("opened")
     end
 
-    -- What the page says
-    local function read()
-        local who = whoAmI()
-        if not ready then page = { message = "Load a story save first." } return end
-        if who == nil or NAMES[who] == nil then page = { message = "Not available for this character." } return end
-        local people = { who }
-        local other = otherOf(who)
-        if other and accounts[other] ~= nil then table.insert(people, other) end
-        if shownWho == nil or not table.find(people, shownWho) then shownWho = who end
-        local cards = {}
-        for _, p in people do
-            table.insert(cards, { who = p, name = NAMES[p], amount = money(accounts[p] or 0) })
+    -- A short line under the page: the result of a transfer, or why not
+    function Phone.say(text: string, isError: boolean?)
+        said = { text = text, isError = isError == true, untilAt = vise.time.clock() + SAY_SECONDS }
+    end
+    local function go(id: string)
+        return function(_now: number)
+            table.insert(trail, { id = id, row = 1 })
+            said = nil
         end
-        local rows = {}
-        for _, line in historyLines(shownWho :: string, HISTORY_ROWS) do
-            local what, amount = line:match("^(.-) ([+-]%$.*)$")
-            table.insert(rows, { what = what or line, amount = amount or "" })
-        end
-        local bankText = "No open bank known yet"
-        local ped = me()
-        if ped then
-            local x, y = call("ENTITY::GET_ENTITY_COORDS", "h,b->v3", ped, false)
-            if type(x) == "number" then
-                local b, d = nearestOpenBank(x, y, nil :: any)
-                if b then bankText = b.name .. ", " .. b.area .. "  (" .. distanceText(d) .. ")" end
+    end
+    -- The teller's own transactions, with the teller's rules (not in missions, not while wanted)
+    local function run(action: Action, amount: number)
+        return function(_now: number)
+            local who = whoAmI()
+            local why = blocked(true)
+            if why == nil and (who == nil or NAMES[who] == nil) then why = "Not available for this character." end
+            local moved, message = 0, nil
+            if why == nil then why, moved, message = action.run(who :: string, amount) end
+            if why then
+                Phone.say(why, true)
+            else
+                Phone.say(message or string.format(if action.doneFor then action.doneFor(who :: string) else action.done, money(moved)))
             end
         end
-        page = { people = people, cards = cards, rows = rows, bank = bankText }
+    end
+    local function gps(b: Bank, d: number)
+        return function(now: number)
+            if d <= b.range then
+                Phone.say("You are already there.")
+            elseif route and route.bank == b and waypointIsOurs(b) then
+                stopRoute()
+                Phone.say("GPS off.")
+            elseif startRoute(b, now, true) then
+                Phone.say("GPS set to " .. b.name .. ", " .. b.area .. ".")
+                vise.log("[leonida] phone app: waypoint set to " .. b.name .. ", " .. b.area)
+            else
+                Phone.say("Couldn't set the GPS.", true)
+            end
+        end
+    end
+
+    -- What the open page says. items, from the top: head (a heading), line (text, value),
+    -- row (can be picked; more: opens another page).
+    local function read(_now: number)
+        local id = trail[#trail].id
+        local who = whoAmI()
+        local p: any = { id = id, title = "Leonida Account", items = {}, picks = {} }
+        page = p
+        local function head(text: string) table.insert(p.items, { kind = "head", text = text }) end
+        local function line(text: string, value: string, color: any?)
+            table.insert(p.items, { kind = "line", text = text, value = value, color = color })
+        end
+        local function row(text: string, value: string?, pick: (number) -> (), more: boolean?, color: any?)
+            local item = { kind = "row", text = text, value = value, pick = pick, more = more, color = color }
+            table.insert(p.items, item)
+            table.insert(p.picks, item)
+        end
+        if not ready then p.message = "Load a story save first." return end
+        if who == nil or NAMES[who] == nil then p.message = "Not available for this character." return end
+        local name = NAMES[who]
+        local other = otherOf(who)
+        if other and accounts[other] == nil then other = nil end -- not played in this save yet
+        local function amounts(action: Action, color: any)
+            for _, a in action.amounts do
+                row(if a == ALL then "All" else money(a), nil, run(action, a), false, color)
+            end
+        end
+        local function cash(bucket: number): string
+            local have = balance(bucket)
+            return if have then money(have) else "?"
+        end
+
+        if id == "home" then
+            p.card = { name = name .. "'s bank account", amount = money(accounts[who] or 0) }
+            head("MONEY")
+            row("Balances", nil, go("balances"), true)
+            row("BuckMe", nil, go("buckme"), true, PURPLE)
+            if other then row("Send to " .. NAMES[other], nil, go("send"), true) end
+            row("History", nil, go("history"), true)
+            head("NEAREST OPEN BANK")
+            local b, d = nil, 0
+            local ped = me()
+            if ped then
+                local x, y = call("ENTITY::GET_ENTITY_COORDS", "h,b->v3", ped, false)
+                if type(x) == "number" then b, d = nearestOpenBank(x, y, nil :: any) end
+            end
+            if b then
+                row(b.name .. ", " .. b.area, distanceText(d), gps(b, d), false, PINK)
+                p.note = if route and route.bank == b and waypointIsOurs(b) then "GPS is on. Press A to turn it off." else "Press A on the bank to set the GPS."
+            else
+                line("None known yet", "")
+            end
+        elseif id == "balances" then
+            p.title = "Balances"
+            head("BANK ACCOUNTS")
+            line(name, money(accounts[who] or 0))
+            if other then line(NAMES[other], money(accounts[other] or 0)) end
+            head(string.upper(name) .. "'S POCKET")
+            line("Cash", cash(WALLET), GREEN)
+            head(string.upper(name) .. "'S BUCKME")
+            line("BuckMe", cash(BANK), PURPLE)
+            line("Room left", money(math.max(0, buckmeRoom())))
+        elseif id == "buckme" then
+            p.title = "BuckMe"
+            head("BALANCE")
+            line("Bank account", money(accounts[who] or 0))
+            line("BuckMe", cash(BANK), PURPLE)
+            line("Room left", money(math.max(0, buckmeRoom())))
+            head("MOVE MONEY")
+            row("Account to BuckMe", nil, go("to"), true)
+            row("BuckMe to account", nil, go("from"), true)
+        elseif id == "to" or id == "from" then
+            p.title = if id == "to" then "Account to BuckMe" else "BuckMe to account"
+            line("Bank account", money(accounts[who] or 0))
+            line("BuckMe", cash(BANK), PURPLE)
+            if id == "to" then line("Room left", money(math.max(0, buckmeRoom()))) end
+            head("AMOUNT")
+            amounts(if id == "to" then TO_BUCKME else FROM_BUCKME, PURPLE)
+        elseif id == "send" then
+            if other == nil then
+                p.message = "Not available yet."
+                return
+            end
+            p.title = "Send to " .. NAMES[other]
+            line(name, money(accounts[who] or 0))
+            line(NAMES[other], money(accounts[other] or 0))
+            head("AMOUNT")
+            amounts(SEND, PINK)
+        elseif id == "history" then
+            if shownWho == nil or accounts[shownWho] == nil then shownWho = who end
+            p.title = "History"
+            head(string.upper(NAMES[shownWho :: string] or "") .. "'S LAST TRANSACTIONS")
+            local past = historyLines(shownWho :: string, HISTORY_ROWS)
+            if #past == 0 then line("No transactions yet", "") end
+            for _, text in past do
+                local what, amount = text:match("^(.-) ([+-]%$.*)$")
+                line(what or text, amount or "", if amount and amount:sub(1, 1) == "+" then GREEN else PINK)
+            end
+            if other then
+                p.turn = function() shownWho = if shownWho == who then other else who end
+            end
+        end
     end
 
     -- In ui_kit units: 1080 high, as wide as the handset's shape (about 618)
+    local HEAD_H, LINE_H, ROW_H = 46, 46, 54
     local function drawPage()
         local D = UI.draw
         local w, h = D.width(), D.height()
         local left, right = 34, w - 34
         D.rect(0, 0, w, h, BG)
-        D.text("Leonida Account", left, 62, { size = 42, face = "bold", color = WHITE })
-        D.rect(left, 122, 64, 5, GREEN)
         local p = page
         if p == nil then return end
-        if p.message then
-            D.text(p.message, left, 180, { size = 30, color = WHITE, wrap = right - left })
-            D.text("B / R  Back", left, h - 62, { size = 24, color = MUTED })
-            return
+        D.text(p.title, left, 60, { size = 42, face = "bold", color = WHITE, max_width = right - left })
+        D.rect(left, 118, 28, 5, GREEN)
+        D.rect(left + 32, 118, 28, 5, PURPLE)
+        D.rect(left + 64, 118, 28, 5, PINK)
+        local y = 142
+        if p.message then D.text(p.message, left, y + 30, { size = 30, color = WHITE, wrap = right - left }) end
+        if p.card then
+            D.rect(left, y, right - left, 118, CARD)
+            D.text(p.card.name, left + 22, y + 14, { size = 24, color = MUTED })
+            D.text(p.card.amount, left + 22, y + 48, { size = 50, face = "bold", color = WHITE, max_width = right - left - 44 })
+            y += 126
         end
-        local y = 150
-        for _, c in p.cards do
-            local on = c.who == shownWho
-            D.rect(left, y, right - left, 104, if on then CARD_ON else CARD)
-            if on then D.rect(left, y, 6, 104, GREEN) end
-            D.text(c.name, left + 24, y + 12, { size = 24, color = MUTED })
-            D.text(c.amount, left + 24, y + 42, { size = 44, face = "bold", color = WHITE, max_width = right - left - 48 })
-            y += 116
+        local picked = p.picks[math.clamp(trail[#trail].row, 1, math.max(1, #p.picks))]
+        for _, item in p.items do
+            if item.kind == "head" then
+                D.text(item.text, left, y + 16, { size = 20, face = "bold", color = MUTED })
+                y += HEAD_H
+            elseif item.kind == "line" then
+                local used = if item.value ~= "" then D.text(item.value, right, y + 6, { size = 27, align = "right", color = item.color or WHITE }) else 0
+                D.text(item.text, left, y + 6, { size = 27, color = WHITE, max_width = right - left - used - 16 })
+                y += LINE_H
+            else
+                local on = item == picked
+                D.rect(left, y, right - left, ROW_H - 6, if on then ROW_ON else CARD)
+                D.rect(left, y, if on then 8 else 4, ROW_H - 6, if on then PINK else (item.color or MUTED))
+                local stop = right - 14
+                if item.more then
+                    D.shape("chevron_right", stop - 16, y + 15, 18, 18, MUTED)
+                    stop -= 30
+                end
+                if item.value then stop -= D.text(item.value, stop, y + 9, { size = 27, align = "right", color = MUTED }) + 16 end
+                D.text(item.text, left + 22, y + 9, { size = 27, color = WHITE, max_width = stop - left - 22 })
+                y += ROW_H
+            end
         end
-        y += 8
-        D.text("Nearest open bank", left, y, { size = 22, color = MUTED })
-        D.text(p.bank, left, y + 28, { size = 26, color = WHITE, max_width = right - left })
-        y += 84
-        D.text((NAMES[shownWho or ""] or "") .. "'s last transactions", left, y, { size = 22, color = MUTED })
-        y += 36
-        if #p.rows == 0 then D.text("No transactions yet", left, y, { size = 26, color = WHITE }) end
-        for _, r in p.rows do
-            local used = D.text(r.amount, right, y, { size = 26, align = "right",
-                color = if r.amount:sub(1, 1) == "+" then GREEN else PINK })
-            D.text(r.what, left, y, { size = 26, color = WHITE, max_width = right - left - used - 16 })
-            y += 46
+        if p.note and said == nil then D.text(p.note, left, y + 8, { size = 21, color = MUTED }) end
+        if said then
+            D.text(said.text, left, h - 138, { size = 25, color = if said.isError then PINK else GREEN, wrap = right - left })
         end
-        D.text("B / R  Back", left, h - 62, { size = 24, color = MUTED })
-        if #p.people > 1 then
-            D.text("< >  Switch", right, h - 62, { size = 24, color = MUTED, align = "right" })
-        end
+        D.text(if #p.picks > 0 then "A  Select     B  Back" else "B  Back", left, h - 56, { size = 22, color = MUTED })
+        if p.turn then D.text("< >  Switch", right, h - 56, { size = 22, color = MUTED, align = "right" }) end
     end
 
     local function render(now: number, dt: number)
@@ -1994,6 +2153,7 @@ do
     local function tick(now: number, dt: number)
         if tile == nil then addTile(now) return end
         local presses = api.app_poll(tile) -- always read, so an old press isn't kept
+        dotTick(now)
         if now < blockFor then hold() end
         local isOpen = api.is_open() == true
         if not Phone.shown then
@@ -2003,16 +2163,32 @@ do
         end
         if not isOpen then return Phone.close("phone put away") end
         hold()
-        if pressed("back") then return Phone.close("back") end
-        local turn = pressed("left")
-        turn = pressed("right") or turn
-        if turn and page and page.people and #page.people > 1 then
-            shownWho = if shownWho == page.people[1] then page.people[2] else page.people[1]
-            nextRead = 0
+        if said and now >= said.untilAt then said = nil end
+        if pressed("back", now) then
+            if #trail <= 1 then return Phone.close("back") end
+            table.remove(trail)
+            nextRead, said = 0, nil
+        end
+        local here = trail[#trail]
+        if page and page.id == here.id then
+            local n = #page.picks
+            local up, down = pressed("up", now), pressed("down", now)
+            if n > 0 then
+                if up then here.row = (here.row - 2) % n + 1 end
+                if down then here.row = here.row % n + 1 end
+                here.row = math.clamp(here.row, 1, n)
+            end
+            local turn = pressed("left", now)
+            turn = pressed("right", now) or turn
+            if turn and page.turn then page.turn() nextRead = 0 end
+            if pressed("pick", now) and n > 0 then
+                page.picks[here.row].pick(now)
+                nextRead = 0
+            end
         end
         if now >= nextRead then
             nextRead = now + 0.5
-            read()
+            read(now)
         end
         render(now, dt)
     end
@@ -2044,6 +2220,7 @@ do
         if iconKey then pcall(vise.gameui.picture_release, iconKey) end
     end
 end
+phoneApp()
 
 ------------------------------------------------------------------ main loop
 vise.log("[leonida] Leonida Account " .. VERSION .. " loaded: BuckMe limit " .. (if BUCKME_LIMIT > 0 then money(BUCKME_LIMIT) else "automatic"))
@@ -2080,6 +2257,7 @@ vise.on_tick(function(_dt: number)
         debitNative = true -- a load puts BuckMe's books right again
         if menu then closeMenu() end
         Phone.close("another save")
+        table.clear(Phone.dots)
         promptId, teller = nil, nil -- loading a save removes the game's prompts
         vise.log("[leonida] save read (generation " .. tostring(gen) .. "): " .. (if ready then encode() else "unreadable"))
         -- With a fixed limit set, drop a limit learned earlier in automatic mode, so that
@@ -2107,6 +2285,8 @@ vise.on_tick(function(_dt: number)
         if menu then
             notify(text, true)
             refreshPanel()
+        elseif Phone.shown then
+            Phone.say(text, true)
         else
             showHint(text)
         end

@@ -28,7 +28,7 @@ The game limits how much money you can hold: $20,000 in your pocket, and a BuckM
 - **Small notices:** when a save loads, a small notice at the top right says the mod is ready. Notices come one at a time, go away by themselves and never take your controls.
 - **Waypoint to an open branch:** at a bank with no teller inside (closed, or no counter), a notice names the nearest branch that has one and puts your map waypoint (with its GPS route) there. It is taken off when you arrive. A waypoint you set yourself is never replaced.
 - **"Lucia sent you $500":** 20 seconds after you switch to the character who got the money, a phone notification says so.
-- **Phone app:** the Leonida Account tile on the phone shows both balances, the nearest open bank and the last 10 transactions. Left / Right switches between Jason and Lucia, B (or R) goes back. It only shows: money moves at a teller. `PHONE_APP = false` in the script turns it off.
+- **Phone app:** the Leonida Account tile on the phone. *Balances* (both accounts, your pocket, BuckMe and its room left), *BuckMe* (move money between your account and BuckMe), *Send* (Jason to Lucia and back), *History* (the last 10 transactions, Left / Right switches the character) and the **nearest open bank**: press A for a GPS route, again to turn it off. No cash on the phone: that stays at the tellers. Transfers don't work during missions or while wanted. A red dot shows when money was sent to you (VISE 0.9.8). `PHONE_APP = false` in the script turns the app off.
 - **KEEP IN POCKET** (under QUICK): pick how much stays in your pocket, the rest goes to your account.
 - **Vice Living link:** with Vice Living 1.13 or newer, what your pocket cash and BuckMe can't pay for is paid from your account, and business income BuckMe can't hold goes into it. See *With Vice Living* below.
 - **The game's own BuckMe limit:** with VISE 0.9.1 or newer, ACCOUNT TO BUCKME (and FILL BUCKME) asks the game how much more BuckMe holds and puts in exactly that. No limit to pick.
@@ -116,7 +116,7 @@ Works with Vice Living 1.13 or newer (see *With Vice Living*), but doesn't need 
 ## Changes
 
 ### 0.5.0
-- New: **the Leonida Account app on the phone:** both balances, the nearest open bank and the last 10 transactions.
+- New: **the Leonida Account app on the phone:** balances, BuckMe transfers, sending money to the other character, the last 10 transactions, a one-press GPS route to the nearest open bank, and a red dot when money was sent to you. Cash stays at the tellers.
 - New: **KEEP IN POCKET** under QUICK.
 - The "Lucia sent you $500" notification now comes 20 seconds after you switch character.
 
