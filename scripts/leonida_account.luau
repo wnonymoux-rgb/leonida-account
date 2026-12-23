@@ -1,5 +1,5 @@
 --!strict
--- Leonida Account v0.4.8 - banking at the bank teller's counter.
+-- Leonida Account v0.4.9 - banking at the bank teller's counter.
 -- Jason and Lucia each have their own account; balances live inside the story save.
 -- Walk up to a bank teller and the game's own prompt shows: [F] BANK ACCOUNT.
 -- Pressing it opens the game's list menu; a panel under your money (top right) shows
@@ -31,7 +31,7 @@ local TELLER_RANGE = 2.6     -- metres to the teller (behind the counter)
 local PROMPT_HEIGHT = -0.2
 local NOTICE_SECONDS = 3     -- seconds a result or error stays on the panel
 local HISTORY_ROWS = 10      -- transactions shown in the HISTORY list
-local VERSION = "0.4.8"
+local VERSION = "0.4.9"
 local ACCENT_CASH = { 46, 204, 113, 1 }    -- panel stripe in the cash lists (r, g, b, a)
 local ACCENT_BUCKME = { 160, 110, 235, 1 } -- ... and in the BuckMe lists
 local HINT_SECONDS = 6       -- seconds a small notice stays up (one at a time, in turn)
@@ -551,6 +551,82 @@ local function deposit(who: string, bucket: number, amount: number): (string?, n
     return nil, taken
 end
 
+-- From BuckMe into the account, through the game's own transaction (VISE 0.9.7 and newer), so
+-- BuckMe's books stay right for ATMs and purchases. The game books it a moment later, so the
+-- account gets the money only once BuckMe has really gone down (see debitTick). One at a time.
+local DEBIT_WAIT = 3        -- seconds BuckMe normally has to go down
+local DEBIT_LATE = 60       -- seconds it is still watched after that
+local debitNative = true    -- false: the way before 0.4.9 (until the script loads again)
+local debit: { who: string, amount: number, before: number, waited: number, last: number, told: boolean }? = nil
+local MSG_DEBIT_WAIT = "One moment, BuckMe is still busy with the last transfer."
+local debitDone: ((who: string, text: string, isError: boolean) -> ())? = nil -- shows the result
+
+local function fromBuckMe(who: string, amount: number): (string?, number, ...string)
+    if debit then return MSG_DEBIT_WAIT, 0 end
+    if not debitNative then return deposit(who, BANK, amount) end
+    local have = balance(BANK)
+    if have == nil then return MSG_UNREADABLE, 0 end
+    amount = math.min(amount, have - 1)
+    if amount <= 0 then return (if have <= 0 then MSG_BUCKME_NOTHING else MSG_BUCKME_LAST), 0 end
+    local ok, took = pcall(N.call, "VISE::_BANK_DEBIT", "i64->i64", amount)
+    if not ok then
+        -- older VISE: nothing was asked of the game
+        debitNative = false
+        vise.log("[leonida] VISE::_BANK_DEBIT not available (VISE 0.9.7 or newer has it), booking BuckMe the old way: " .. tostring(took))
+        return deposit(who, BANK, amount)
+    end
+    if took ~= amount then
+        -- Refused: nothing is booked now. Not tried the old way in the same press, in case the
+        -- game is only slow; the next press uses the old way.
+        debitNative = false
+        vise.log(string.format("[leonida] BuckMe transaction refused (asked %d, answer %s, BuckMe %d), the old way from now on",
+            amount, tostring(took), have))
+        return "The game didn't accept it. Nothing moved, please try again.", 0
+    end
+    debit = { who = who, amount = amount, before = have, waited = 0, last = vise.time.clock(), told = false }
+    return nil, 0, "Moving " .. money(amount) .. " from BuckMe..."
+end
+
+-- Every tick while a BuckMe transaction is open.
+local function debitTick(now: number)
+    local d = debit
+    if d == nil or not ready then return end
+    local step = math.clamp(now - d.last, 0, 1)
+    d.last = now
+    -- BuckMe is the played character's: only look (and count time) while it is the same one
+    if whoAmI() ~= d.who then return end
+    d.waited += step
+    local have = balance(BANK)
+    local gone = if have then d.before - have else 0
+    -- Late, only the exact amount counts, so a purchase isn't taken for this transfer
+    if gone == d.amount or (gone > d.amount and not d.told) then
+        debit = nil
+        for _, w in watches do
+            if w.bucket == BANK then w.base -= d.amount end
+        end
+        accounts[d.who] = (accounts[d.who] or 0) + d.amount
+        saveOrRetry("from BuckMe " .. tostring(d.amount))
+        vise.log(string.format("[leonida] deposited %s from BuckMe (game transaction, booked after %.2f s), account %s",
+            money(d.amount), d.waited, money(accounts[d.who] or 0)))
+        addHistory(d.who, "F", d.amount)
+        local done = debitDone
+        if done then done(d.who, "Moved " .. money(d.amount) .. " from BuckMe.", false) end
+        return
+    end
+    if d.waited >= DEBIT_WAIT and not d.told then
+        d.told = true
+        debitNative = false
+        vise.log(string.format("[leonida] WARNING BuckMe didn't go down by %d (before %d, now %s): nothing added to the account, still watching",
+            d.amount, d.before, tostring(have)))
+        local done = debitDone
+        if done then done(d.who, "The game didn't move the money. Your account is unchanged.", true) end
+    elseif d.waited >= DEBIT_WAIT + DEBIT_LATE then
+        debit = nil
+        vise.log(string.format("[leonida] BuckMe transfer of %d given up, nothing was added to the account (BuckMe now %s)",
+            d.amount, tostring(have)))
+    end
+end
+
 -- Money that left the account but never showed up in the game (checked a few seconds
 -- later) goes back on the account, with a notice.
 giveBack = function(who: string, amount: number, bucket: number)
@@ -584,6 +660,7 @@ local function withdraw(who: string, bucket: number, amount: number, room: numbe
     local old = accounts[who] or 0
     if old <= 0 then return "Your account is empty.", 0 end
     if bucket == BANK then
+        if debit then return MSG_DEBIT_WAIT, 0 end
         local have = balance(BANK)
         if have == nil then return MSG_UNREADABLE, 0 end
         if have <= 0 then return MSG_BUCKME_EMPTY, 0 end
@@ -682,7 +759,7 @@ local DEPOSIT_CASH: Action = { text = "CASH TO ACCOUNT", done = "Deposited %s.",
 local WITHDRAW_CASH: Action = { text = "ACCOUNT TO CASH", done = "Withdrew %s.", amounts = AMOUNTS_CASH, accent = "cash", run = function(who, a)
     return withdraw(who, WALLET, amountOf(a), walletRoom()) end }
 local FROM_BUCKME: Action = { text = "BUCKME TO ACCOUNT", done = "Moved %s from BuckMe.", amounts = AMOUNTS_BUCKME, accent = "buckme", run = function(who, a)
-    return deposit(who, BANK, amountOf(a)) end }
+    return fromBuckMe(who, amountOf(a)) end }
 local TO_BUCKME: Action = { text = "ACCOUNT TO BUCKME", done = "Moved %s to BuckMe.", amounts = AMOUNTS_BUCKME, accent = "buckme", showsLimit = true, showsRoom = true, run = function(who, a)
     return withdraw(who, BANK, amountOf(a), buckmeRoom()) end }
 local SEND: Action = { text = "SEND", done = "Sent %s.", amounts = AMOUNTS_SEND,
@@ -709,7 +786,7 @@ local DEPOSIT_ALL_CASH: Action = { text = "DEPOSIT ALL CASH", done = "Deposited 
     run = function(who, _a) return deposit(who, WALLET, amountOf(ALL)) end }
 local DEPOSIT_ALL_BUCKME: Action = { text = "DEPOSIT ALL BUCKME", done = "Moved %s from BuckMe.", amounts = {}, instant = true, accent = "buckme",
     short = "All BuckMe", preview = function(_who) return (balance(BANK) or 1) - 1 end,
-    run = function(who, _a) return deposit(who, BANK, amountOf(ALL)) end }
+    run = function(who, _a) return fromBuckMe(who, amountOf(ALL)) end }
 local FILL_POCKET: Action = { text = "FILL POCKET", done = "Withdrew %s.", amounts = {}, instant = true, accent = "cash",
     short = "Fill pocket", preview = function(who) return math.min(accounts[who] or 0, walletRoom()) end,
     run = function(who, _a) return withdraw(who, WALLET, amountOf(ALL), walletRoom()) end }
@@ -922,6 +999,15 @@ local function notify(text: string?, isError: boolean?)
     m.isError = isError == true
     m.noticeUntil = if text then vise.time.clock() + NOTICE_SECONDS else 0
     refreshPanel()
+end
+
+debitDone = function(who: string, text: string, isError: boolean)
+    local m = menu
+    if m and m.who == who and not m.locked then
+        notify(text, isError)
+    elseif isError then
+        pendingNotice = text
+    end
 end
 
 -- Opens the list. An amount list stays open after a pick (it doesn't close and reopen).
@@ -1674,6 +1760,8 @@ vise.on_tick(function(_dt: number)
         blipsWanted = ready
         table.clear(lateChecks)
         table.clear(watches)
+        debit = nil -- the loaded save has the BuckMe and the account from before it
+        debitNative = true -- a load puts BuckMe's books right again
         if menu then closeMenu() end
         promptId, teller = nil, nil -- loading a save removes the game's prompts
         vise.log("[leonida] save read (generation " .. tostring(gen) .. "): " .. (if ready then encode() else "unreadable"))
@@ -1695,6 +1783,7 @@ vise.on_tick(function(_dt: number)
     menuTick()
     linkTick()
     checkLatePayments()
+    debitTick(vise.time.clock())
     if pendingNotice then
         local text = pendingNotice
         pendingNotice = nil
