@@ -27,6 +27,7 @@ static int64_t wallet = 500, boxes[4] = {15000, 0, 0, 0};
 static bool on_mission = false, in_game = false, natives_fail = false;
 static std::string drawn;
 static uint32_t stamp = 0x6AF783D4;
+static uint64_t told_size = 184995840;
 static bool refuse_hooks = false;
 
 struct Item { uint32_t hash; std::vector<Row> rows; };
@@ -89,7 +90,7 @@ static void host_log(void*, vise_log_level_t l, vise_str_view_t m) { std::lock_g
 static vise_status_t reg_tick(void*, vise_tick_fn f, void*, vise_handle_t* h) { tick_fn = f; *h = {1, 1}; return VISE_OK; }
 static vise_status_t reg_hud(void*, vise_hud_fn f, void*, vise_handle_t* h) { hud_fn = f; *h = {2, 1}; return VISE_OK; }
 static vise_status_t cap(void*, vise_str_view_t, int32_t* o) { *o = 1; return VISE_OK; }
-static vise_status_t target(void*, vise_target_image_info_v1* o) { o->base_address = uint64_t(image); o->image_size = kImage; o->coff_timestamp = stamp; return VISE_OK; }
+static vise_status_t target(void*, vise_target_image_info_v1* o) { o->base_address = uint64_t(image); o->image_size = told_size; o->coff_timestamp = stamp; return VISE_OK; }
 static vise_status_t reg_hook(void*, const vise_hook_desc_v1* d, vise_handle_t* h)
 {
     if (refuse_hooks) return VISE_ERR_NOT_FOUND;
@@ -146,6 +147,9 @@ int wmain(int argc, wchar_t** argv)
     vise_host_api_v1 h{}; h.size = sizeof h; h.abi_major = 1; h.abi_minor = 10;
     h.log = host_log; h.register_tick = reg_tick; h.register_hud = reg_hud; h.query_capability = cap; h.target_image = target; h.register_hook = reg_hook; h.invoke_native = invoke; h.emit_event = emit;
     if (what == L"build") stamp = 1;
+    if (what == L"native") told_size = kImage + 0x8F000; // the same build in a bigger file
+    if (what == L"smaller") told_size = 0x0ABC0000; // ... in a smaller one
+    if (what == L"tiny") told_size = 0x0ABB0000; // the table would be outside
     if (what == L"nohook") refuse_hooks = true;
     if (what == L"odd") items.back().rows[6].max = 123;
     if (what == L"othermod") items.back().rows[2].max = 777777;
@@ -168,7 +172,7 @@ int wmain(int argc, wchar_t** argv)
         bye(&h);
         return std::printf("%ls: %d passed, %d failed\n", what.c_str(), passed, failed), failed != 0;
     }
-    if (what == L"build" || what == L"nohook") { // a game update: nothing raised, the saves copied, and a warning before a load
+    if (what == L"build" || what == L"nohook" || what == L"tiny") { // a game update: nothing raised, the saves copied, and a warning before a load
         publish(); ticks(3); in_game = true; ticks(20);
         CHECK(st == VISE_OK && hooks.empty() && cash_row(kSlotBox1).max == 15000 && cash_row(kSlotPocket).max == 20000);
         CHECK(drawn.find("limits are NOT raised") != drawn.npos && drawn.find("Don't load that save yet.") != drawn.npos && drawn.find("active") == drawn.npos);
@@ -233,6 +237,9 @@ int wmain(int argc, wchar_t** argv)
         // The game cuts in the save's own data: mended there.
         stubborn = in_place = true; publish(); SaveV2 s = save(7000, {9000000, 85000}); load(s);
         CHECK(s.qty[0] == 7000 && s.qty[2] == 9000000 && s.qty[3] == 85000);
+    } else if (what == L"native" || what == L"smaller") { // a native port's file of the same build
+        SaveV2 v = save(900000, {5000000}); publish(); load(v); in_game = true; Sleep(3100); ticks(12);
+        CHECK(cash_row(kSlotBox1).max == 40000000 && cash_row(kSlotPocket).max == 1000000 && wallet == 900000 && boxes[0] == 5000000 && said("as in the save") && said("game file: build 0x6AF783D4"));
     } else if (what == L"odd") {
         publish(); SaveV2 s = save(20000, {15000}); load(s); in_game = true; ticks(25);
         CHECK(cash_row(kSlotBox1).max == 15000 && cash_row(kSlotPocket).max == 20000 && drawn.find("limits are NOT raised") != drawn.npos && said("don't read as known"));

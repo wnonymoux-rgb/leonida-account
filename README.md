@@ -1,4 +1,4 @@
-# Leonida Account 1.1
+# Leonida Account 1.1.1
 
 ![Leonida Account: bank accounts for Jason and Lucia](images/01-cover.png)
 
@@ -6,9 +6,9 @@
 
 | | |
 |---|---|
-| **Version** | 1.1 |
+| **Version** | 1.1.1 |
 | **Game** | GTA VI 1.0.2.1, offline story mode |
-| **Tested on** | VODKA 1.1.3, VISE 1.2.1, Vice Living 1.25, Xbox controller |
+| **Tested on** | Vodka Continued 1.1.3 to 1.1.5 (Legacy), VISE 1.2.1 to 1.2.5, Vice Living 1.25 to 1.28, Xbox controller |
 | **Needs** | VISE 0.9.8 or newer, with its `scripts\lib` files |
 | **Optional** | OPTIONAL BUCKME (in the zip): higher BuckMe and cash limits |
 | **Works with** | Vice Living 1.13 or newer (pays from your account), Kerosene (not needed) |
@@ -60,12 +60,20 @@ The game limits how much money you can hold: $20,000 in your pocket, and a BuckM
 
 ## Tested
 
-- **Port:** VODKA 0.9.2 to 1.1.3, game build 1.0.2.1.
-- **VISE:** 0.9.10 to 1.2.1 (earlier versions of the mod: 0.8.0 to 0.9.9).
-- **Vice Living:** 1.21 to 1.25 (with its `ViceLivingLink.asi`).
+- **Port:** VODKA 0.9.2 and Vodka Continued up to 1.1.5 (Legacy renderer), game build 1.0.2.1.
+- **VISE:** 0.9.10 to 1.2.5 (earlier versions of the mod: 0.8.0 to 0.9.9).
+- **Vice Living:** 1.21 to 1.28 (with its `ViceLivingLink.asi`).
 - **Story:** chapter 1 (before BuckMe opens) and chapter 2, as Jason and Lucia, at several banks.
 - **Controls:** keyboard and Xbox controller.
-- **Not tested in the game yet:** what is new in 1.1 (so far checked with offline tests only), OPTIONAL BUCKME, chapters 3 and 4 and the higher BuckMe limits they unlock, START FRESH, and paying a loan early.
+- **Not tested in the game yet:** what is new in 1.1.1 (so far checked with offline tests only), OPTIONAL BUCKME, native ports, chapters 3 and 4 and the higher BuckMe limits they unlock, START FRESH, and paying a loan early.
+
+## Which ports does it work on?
+
+**Only tested and supported on Vodka Continued.** Other ports may work, but I can't help with them.
+
+- The mod talks to the game through VISE, so it should run wherever VISE can read story saves. Use the latest VISE: newer versions know more ports.
+- If the phone app says VISE can't read story saves, VISE doesn't know your port's save system yet. As far as I know that is the case for victory-bogdy's new engine (VISE 1.2.6). Only an update of VISE can change it.
+- **OPTIONAL BUCKME** switched itself off on native builds before 1.1.1. It now accepts the same game version in a file of another size, and still raises nothing when the game's code doesn't match. Native builds have not been tried in the game yet: reports with your `vise.log` are welcome in [issue #4](https://github.com/wnonymoux-rgb/leonida-account/issues/4).
 
 ## Requirements
 
@@ -80,7 +88,7 @@ The game limits how much money you can hold: $20,000 in your pocket, and a BuckM
 1. Copy `scripts\leonida_account.luau` into your game's `scripts` folder.
 2. Copy `scripts\lib\leonida_list_menu.luau` into your game's `scripts\lib` folder.
 3. Copy the `scripts\leonida_account` folder (the pictures for the map signs, the map row and the phone app) into your game's `scripts` folder.
-4. Start the game. Your `vise.log` should show `[leonida] Leonida Account 1.1 loaded`.
+4. Start the game. Your `vise.log` should show `[leonida] Leonida Account 1.1.1 loaded`.
 5. Walk up to a bank teller, or open the app on your phone.
 
 Updating: copy the whole `scripts` folder over the old one. Your balances stay. If Vice Living's installer had added its link block to your old `leonida_account.luau`, the new file replaces it: since 0.4.0 the mod answers Vice Living by itself, and Vice Living's installer leaves it alone.
@@ -89,7 +97,7 @@ To uninstall, delete the two files and the `leonida_account` folder. Your balanc
 
 ## Optional: higher BuckMe and cash limits
 
-The **OPTIONAL BUCKME** folder in the zip holds a small extra plugin. It raises how much money you can hold: **$40,000,000 in BuckMe and $1,000,000 in cash** (you can change both numbers). Leonida Account works just the same without it. It needs VISE 1.1.0 or newer and GTA VI 1.0.2.1.
+The **OPTIONAL BUCKME** folder in the zip holds a small extra plugin. It raises how much money you can hold: **$40,000,000 in BuckMe and $1,000,000 in cash** (you can change both numbers). Leonida Account works just the same without it. It needs VISE 1.1.0 or newer and GTA VI 1.0.2.1. See *Which ports does it work on?* for native builds.
 
 To install it, copy the `plugins` folder from inside **OPTIONAL BUCKME** into your game folder. FILL POCKET and the cash amounts at the teller then go up to the new limit by themselves.
 
@@ -127,7 +135,6 @@ Open `leonida_account.luau` in a text editor. The settings are at the top. Savin
 ## Known limits
 
 - **ATMs are not supported,** only tellers.
-- **victory-bogdy's new engine is not supported yet** (AMD V3.2 DELUXE and newer, NVIDIA v1.1). VISE 1.2.1 doesn't recognize how it handles story saves, so the mod can't read your accounts there. This needs an update of VISE. Until then, use an earlier version of the port.
 - **BuckMe opens at $0,** and the mod can't pay into it until you deposit some cash at an ATM.
 - **A bank you set as your destination leaves the Leonida Banks list on the map** until the destination is gone. The GPS route works. The list is drawn by VISE, so this can't be fixed in the mod.
 - **Some branches have no teller** early in the story (Key Lento Fleeca and both Leonida National Bank branches in chapter 1). At the National Bank branches the notice puts your waypoint on the nearest open branch. At Key Lento Fleeca, where a story mission starts, the mod stays silent. It doesn't send you to those three until you have seen a teller inside.
@@ -151,6 +158,11 @@ Works with Vice Living 1.13 or newer (see *With Vice Living*), but doesn't need 
 - Menus look mixed up after switching: set `MENU_SWITCH_DELAY = 0.25` (or `0.4`).
 
 ## Changes
+
+### 1.1.1
+- Fix: a dead teller no longer shows the [F] BANK ACCOUNT prompt, and the bank closes if the teller dies while you are using it.
+- **OPTIONAL BUCKME 1.2:** no longer switches itself off only because a native build's game file has another size. `vise.log` now says which game file it found.
+- README: which ports the mod works on.
 
 ### 1.1
 - New: **every bank has its own map pin,** each with its own colours and building, and the Leonida Banks row has a colour icon.

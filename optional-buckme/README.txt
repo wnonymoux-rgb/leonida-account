@@ -1,4 +1,4 @@
-OPTIONAL BUCKME (Leonida BuckMe Limit 1.1)
+OPTIONAL BUCKME (Leonida BuckMe Limit 1.2)
 An optional extra for Leonida Account
 
 WHAT IT DOES
@@ -15,7 +15,7 @@ READ THIS FIRST
 !! Use only one mod that raises the BuckMe or cash limit.
 
 WHAT YOU NEED
-- GTA VI 1.0.2.1, offline story mode
+- GTA VI 1.0.2.1, offline story mode. Native builds of a port are new in 1.2 and not tried in the game yet
 - VISE 1.1.0 or newer: https://github.com/letilav0/VISE
 - Leonida Account, to have a place for the extra money: https://github.com/wnonymoux-rgb/leonida-account
 

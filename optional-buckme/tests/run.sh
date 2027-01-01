@@ -6,7 +6,7 @@ g++ -std=c++20 -g -O1 -Wall -Wextra -Wno-misleading-indentation -fsanitize=addre
 x86_64-w64-mingw32-g++-posix -std=c++20 -O1 -municode -isystem sdk -Wno-cast-function-type -static tests/host_test.cpp -o build/host_test.exe || exit 1
 out=$(mktemp -d)
 env -i HOME="$HOME" PATH=/usr/bin:/bin WINEPREFIX="${WINEPREFIX:-/tmp/wp}" WINEDEBUG=-all "${WINE:-/usr/lib/wine/wine64}" cmd /c exit >/dev/null 2>&1 # wine sets itself up once, before the rest start together
-for s in ${*:-main cut split place odd othermod pocketmod limits auto off early keep build nohook}; do
+for s in ${*:-main cut split place odd othermod pocketmod limits auto off early keep build nohook native smaller tiny}; do
   env -i HOME="$HOME" PATH=/usr/bin:/bin WINEPREFIX="${WINEPREFIX:-/tmp/wp}" WINEDEBUG=-all timeout 110 \
     "${WINE:-/usr/lib/wine/wine64}" build/host_test.exe build/LeonidaBuckMeLimit.asi "Z:$out/$s" "$s" >"$out/$s.txt" 2>&1 || echo "exit $s: $?" >>"$out/$s.txt" &
 done

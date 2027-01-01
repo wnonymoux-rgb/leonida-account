@@ -1,5 +1,5 @@
 --!strict
--- Leonida Account v1.1 - banking at the bank teller's counter.
+-- Leonida Account v1.1.1 - banking at the bank teller's counter.
 -- Jason and Lucia each have their own account; balances live inside the story save.
 -- Walk up to a bank teller and the game's own prompt shows: [F] BANK ACCOUNT.
 -- Pressing it opens the game's list menu; a panel under your money (top right) shows
@@ -32,7 +32,7 @@ local TELLER_RANGE = 2.6     -- metres to the teller (behind the counter)
 local PROMPT_HEIGHT = -0.2
 local NOTICE_SECONDS = 3     -- seconds a result or error stays on the panel
 local HISTORY_ROWS = 10      -- transactions shown in the HISTORY list
-local VERSION = "1.1"
+local VERSION = "1.1.1"
 local ACCENT_CASH = { 126, 240, 176, 1 }   -- panel stripe in the cash lists (r, g, b, a)
 local ACCENT = { 255, 210, 77, 1 }           -- panel stripe everywhere else: the icon's gold
 local ACCENT_BUCKME = { 200, 160, 255, 1 } -- ... and in the BuckMe lists
@@ -1937,6 +1937,9 @@ local function menuTick()
     if now >= m.nextCheck then
         m.nextCheck = now + 0.2
         local gone = characterGone(m)
+        if not gone and m.at and N.handle_valid(m.at) and call("ENTITY::IS_ENTITY_DEAD", "h->b", m.at) == true then
+            gone = "the teller died"
+        end
         if gone then
             vise.log("[leonida] bank closed: " .. gone)
             closeMenu()
@@ -2055,12 +2058,12 @@ local function nearbyPeds(ped: string): { string }
     return list
 end
 
--- The nearest teller and how far away.
+-- The nearest teller and how far away. A dead one serves nobody.
 local function nearestTeller(ped: string, x: number, y: number, z: number): (string?, number)
     local best, bestDist = nil, math.huge
     for _, h in nearbyPeds(ped) do
         local model = call("ENTITY::GET_ENTITY_MODEL", "h->u64", h)
-        if model and tellerKey[tostring(model)] then
+        if model and tellerKey[tostring(model)] and call("ENTITY::IS_ENTITY_DEAD", "h->b", h) ~= true then
             local d = distance(h, x, y, z)
             if d < bestDist then best, bestDist = h, d end
         end
@@ -3465,7 +3468,9 @@ vise.on_tick(function(_dt: number)
     end
 
     if promptId and Prompt.pressed(promptId) then
+        local at = teller
         startMenu()
+        if menu then menu.at = at end -- whose counter it is
         return
     end
 

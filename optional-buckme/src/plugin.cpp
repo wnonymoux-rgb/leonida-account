@@ -20,10 +20,13 @@ using namespace bml;
 namespace {
 
 constexpr const char* kName = "Leonida BuckMe Limit";
-constexpr const char* kVersion = "1.1";
+constexpr const char* kVersion = "1.2";
 
 constexpr uint32_t kBuildStamp = 0x6AF783D4; // 1.0.2.1
-constexpr uint64_t kImageSize = 184995840;
+// The same build can come as a file of another size: native ports rebuild the program around
+// it. What we use must be inside; the table's contents and the hooked functions' first bytes
+// are checked where they are used, and nothing is raised when they differ.
+constexpr uint64_t kImageAtLeast = 0x0ABB75A0 + 0x1000;
 constexpr uint64_t kItemManager = 0x0ABB75A0;
 constexpr uint64_t kLoadV2 = 0x0288B410, kLoadV1 = 0x0288CE20;
 constexpr uint8_t kLoadV2Bytes[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57,
@@ -834,7 +837,11 @@ vise_status_t start(const vise_host_api_v1* host)
 
     vise_target_image_info_v1 image{};
     image.size = sizeof image;
-    if (host->target_image(host->ctx, &image) != VISE_OK || image.coff_timestamp != kBuildStamp || image.image_size != kImageSize) {
+    const bool known = host->target_image(host->ctx, &image) == VISE_OK;
+    char seen[96];
+    std::snprintf(seen, sizeof seen, "game file: build 0x%08X, %llu bytes", unsigned(image.coff_timestamp), (unsigned long long)image.image_size);
+    log_now(VISE_LOG_INFO, seen);
+    if (!known || image.coff_timestamp != kBuildStamp || image.image_size < kImageAtLeast) {
         g->off.store(true, std::memory_order_release);
         log_now(VISE_LOG_ERROR, "this is not GTA VI 1.0.2.1: the limits are not raised");
     } else {
