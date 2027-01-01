@@ -100,6 +100,8 @@ local PHONE_APP = true        -- false: no Leonida Account app on the phone
 local NEWS_DELAY = 20         -- seconds after a character change (or a save load) before "Lucia sent you $500"
 
 ------------------------------------------------------------------ constants
+local Locale = require("leonida_locale")
+local T = Locale.text
 local ListMenu = require("leonida_list_menu")
 local Prompt = require("prompt_helpers")
 -- VISE's UI kit, for the panel. If it can't load, the mod still works and shows subtitles.
@@ -477,18 +479,18 @@ local function historyLines(who: string, count: number): { string }
             local a = money(tonumber(amount) or 0)
             local otherName = NAMES[longWho(other or "")] or "?"
             -- One menu row each: what happened, then the amount (+ in, - out)
-            local line = if kind == "D" then "Cash in +" .. a
-                elseif kind == "W" then "Cash out -" .. a
-                elseif kind == "F" then "From BuckMe +" .. a
-                elseif kind == "B" then "To BuckMe -" .. a
-                elseif kind == "S" then "Sent to " .. otherName .. " -" .. a
-                elseif kind == "R" then "From " .. otherName .. " +" .. a
+            local line = if kind == "D" then T("Cash in +") .. a
+                elseif kind == "W" then T("Cash out -") .. a
+                elseif kind == "F" then T("From BuckMe +") .. a
+                elseif kind == "B" then T("To BuckMe -") .. a
+                elseif kind == "S" then T("Sent to ") .. otherName .. " -" .. a
+                elseif kind == "R" then T("From ") .. otherName .. " +" .. a
                 elseif kind == "P" or kind == "V" then "Vice Living -" .. a
                 elseif kind == "I" then "Vice Living +" .. a
-                elseif kind == "G" then "Donation -" .. a
-                elseif kind == "E" then "Interest +" .. a
-                elseif kind == "O" then "Loan +" .. a
-                elseif kind == "Q" then "Loan payment -" .. a
+                elseif kind == "G" then T("Donation -") .. a
+                elseif kind == "E" then T("Interest +") .. a
+                elseif kind == "O" then T("Loan +") .. a
+                elseif kind == "Q" then T("Loan payment -") .. a
                 else a
             table.insert(out, line)
             if #out >= count then break end
@@ -500,13 +502,13 @@ end
 ------------------------------------------------------------------ rules
 -- If something stands in the way, returns the text to show on the panel.
 local function blocked(onPhone: boolean?): string?
-    if not ready then return "The bank is unavailable right now." end
-    if call("VISE::_IS_MISSION_ACTIVE", "->b") ~= false then return "Not available during a mission." end
+    if not ready then return T("The bank is unavailable right now.") end
+    if call("VISE::_IS_MISSION_ACTIVE", "->b") ~= false then return T("Not available during a mission.") end
     local ped = me()
-    if ped == nil then return "The bank is unavailable right now." end
+    if ped == nil then return T("The bank is unavailable right now.") end
     local wanted = call("PLAYER::GET_PLAYER_WANTED_LEVEL", "h->i32", ped)
-    if type(wanted) == "number" and wanted > 0 then return "Not available while wanted." end
-    if not onPhone and call("WEAPON::IS_PED_ARMED", "h,i32->b", ped, 6) == true then return "Put your weapon away." end
+    if type(wanted) == "number" and wanted > 0 then return T("Not available while wanted.") end
+    if not onPhone and call("WEAPON::IS_PED_ARMED", "h,i32->b", ped, 6) == true then return T("Put your weapon away.") end
     return nil
 end
 
@@ -514,13 +516,13 @@ end
 -- All return (error text, amount booked); on success the error is nil. The amount can be
 -- less than asked (pocket, limit or balance too small); the message shows the real amount.
 
-local MSG_UNREADABLE = "Couldn't read your balance. Nothing moved."
-local MSG_REFUSED = "The game didn't accept the transaction. Nothing moved."
-local MSG_SAVE = "Couldn't write to your save. Nothing moved."
+local MSG_UNREADABLE = T("Couldn't read your balance. Nothing moved.")
+local MSG_REFUSED = T("The game didn't accept the transaction. Nothing moved.")
+local MSG_SAVE = T("Couldn't write to your save. Nothing moved.")
 -- The game deletes a BuckMe at $0 (it also opens at $0) and only an ATM deposit brings it back.
-local MSG_BUCKME_EMPTY = "Your BuckMe is empty. Deposit some cash at an ATM first."
-local MSG_BUCKME_NOTHING = "Your BuckMe is empty. Nothing to move."
-local MSG_BUCKME_LAST = "Only $1 is left in BuckMe. It has to stay there."
+local MSG_BUCKME_EMPTY = T("Your BuckMe is empty. Deposit some cash at an ATM first.")
+local MSG_BUCKME_NOTHING = T("Your BuckMe is empty. Nothing to move.")
+local MSG_BUCKME_LAST = T("Only $1 is left in BuckMe. It has to stay there.")
 
 local function placeName(bucket: number): string
     return if bucket == WALLET then "pocket" else "BuckMe"
@@ -528,7 +530,7 @@ end
 
 local function bookError(reason: string?): string
     return if reason == "unreadable" then MSG_UNREADABLE
-        elseif reason == "full" then "BuckMe limit reached."
+        elseif reason == "full" then T("BuckMe limit reached.")
         else MSG_REFUSED
 end
 
@@ -541,7 +543,7 @@ local function deposit(who: string, bucket: number, amount: number): (string?, n
     local usable = if bucket == BANK then have - 1 else have
     amount = math.min(amount, usable)
     if amount <= 0 then
-        return (if bucket == WALLET then "You have no cash to deposit."
+        return (if bucket == WALLET then T("You have no cash to deposit.")
             elseif have <= 0 then MSG_BUCKME_NOTHING else MSG_BUCKME_LAST), 0
     end
     local moved, reason = book(bucket, -amount)
@@ -578,7 +580,7 @@ local DEBIT_WAIT = 3        -- seconds BuckMe normally has to go down
 local DEBIT_LATE = 60       -- seconds it is still watched after that
 local debitNative = true    -- false: the way before 0.4.9 (until the script loads again)
 local debit: { who: string, amount: number, before: number, waited: number, last: number, told: boolean }? = nil
-local MSG_DEBIT_WAIT = "One moment, BuckMe is still busy with the last transfer."
+local MSG_DEBIT_WAIT = T("One moment, BuckMe is still busy with the last transfer.")
 local debitDone: ((who: string, text: string, isError: boolean) -> ())? = nil -- shows the result
 
 local function fromBuckMe(who: string, amount: number): (string?, number, ...string)
@@ -601,10 +603,10 @@ local function fromBuckMe(who: string, amount: number): (string?, number, ...str
         debitNative = false
         vise.log(string.format("[leonida] BuckMe transaction refused (asked %d, answer %s, BuckMe %d), the old way from now on",
             amount, tostring(took), have))
-        return "The game didn't accept it. Nothing moved, please try again.", 0
+        return T("The game didn't accept it. Nothing moved, please try again."), 0
     end
     debit = { who = who, amount = amount, before = have, waited = 0, last = vise.time.clock(), told = false }
-    return nil, 0, "Moving " .. money(amount) .. " from BuckMe..."
+    return nil, 0, T("Moving {1} from BuckMe...", money(amount))
 end
 
 -- Every tick while a BuckMe transaction is open.
@@ -631,7 +633,7 @@ local function debitTick(now: number)
         addHistory(d.who, "F", d.amount)
         Grow.did(d.who, "in", d.amount)
         local done = debitDone
-        if done then done(d.who, "Moved " .. money(d.amount) .. " from BuckMe.", false) end
+        if done then done(d.who, T("Moved {1} from BuckMe.", money(d.amount)), false) end
         return
     end
     if d.waited >= DEBIT_WAIT and not d.told then
@@ -640,7 +642,7 @@ local function debitTick(now: number)
         vise.log(string.format("[leonida] WARNING BuckMe didn't go down by %d (before %d, now %s): nothing added to the account, still watching",
             d.amount, d.before, tostring(have)))
         local done = debitDone
-        if done then done(d.who, "The game didn't move the money. Your account is unchanged.", true) end
+        if done then done(d.who, T("The game didn't move the money. Your account is unchanged."), true) end
     elseif d.waited >= DEBIT_WAIT + DEBIT_LATE then
         debit = nil
         vise.log(string.format("[leonida] BuckMe transfer of %d given up, nothing was added to the account (BuckMe now %s)",
@@ -655,10 +657,10 @@ giveBack = function(who: string, amount: number, bucket: number)
     saveOrRetry("give back " .. tostring(amount))
     addHistory(who, if bucket == WALLET then "D" else "F", amount)
     Grow.takenOut(who, bucket, -amount)
-    local where = if bucket == WALLET then "your pocket" else "BuckMe"
+    local where = if bucket == WALLET then T("your pocket") else "BuckMe"
     vise.log(string.format("[leonida] %s didn't reach %s: back on the account, now %s",
         money(amount), where, money(accounts[who] or 0)))
-    pendingNotice = string.format("%s didn't reach %s. It is back in your account.", money(amount), where)
+    pendingNotice = string.format(T("%s didn't reach %s. It is back in your account."), money(amount), where)
 end
 -- ... and when it shows up there after all, it comes off the account again.
 takeBack = function(who: string, amount: number, bucket: number)
@@ -667,20 +669,20 @@ takeBack = function(who: string, amount: number, bucket: number)
     accounts[who] = have - take
     saveOrRetry("take back " .. tostring(take))
     addHistory(who, if bucket == WALLET then "W" else "B", take)
-    local where = if bucket == WALLET then "your pocket" else "BuckMe"
+    local where = if bucket == WALLET then T("your pocket") else "BuckMe"
     vise.log(string.format("[leonida] %s reached %s late: taken off the account again (%s), now %s",
         money(amount), where, money(take), money(accounts[who] or 0)))
     if take < amount then
         vise.log(string.format("[leonida] WARNING: only %s of %s could be taken back (account too small)", money(take), money(amount)))
     end
-    pendingNotice = string.format("%s reached %s late. Taken off your account again.", money(amount), where)
+    pendingNotice = string.format(T("%s reached %s late. Taken off your account again."), money(amount), where)
 end
 
 -- From the account into the game: take it off the account and save first, then book it
 -- in the game. If the game books less, only the part that didn't go through comes back.
 local function withdraw(who: string, bucket: number, amount: number, room: number): (string?, number)
     local old = accounts[who] or 0
-    if old <= 0 then return "Your account is empty.", 0 end
+    if old <= 0 then return T("Your account is empty."), 0 end
     if bucket == BANK then
         if debit then return MSG_DEBIT_WAIT, 0 end
         local have = balance(BANK)
@@ -689,8 +691,8 @@ local function withdraw(who: string, bucket: number, amount: number, room: numbe
     end
     amount = math.min(amount, old, room)
     if amount <= 0 then
-        return (if bucket == WALLET then "Your pocket is full (" .. money(WALLET_CAP) .. " max)."
-            else "BuckMe limit reached."), 0
+        return (if bucket == WALLET then T("Your pocket is full (") .. money(WALLET_CAP) .. T(" max).")
+            else T("BuckMe limit reached.")), 0
     end
     accounts[who] = old - amount
     if not save() then
@@ -715,7 +717,7 @@ end
 -- Between Jason's and Lucia's accounts: only the save changes, nothing in the game.
 local function transfer(from: string, to: string, amount: number): (string?, number)
     local oldFrom, oldTo = accounts[from] or 0, accounts[to] or 0
-    if oldFrom <= 0 then return "Your account is empty.", 0 end
+    if oldFrom <= 0 then return T("Your account is empty."), 0 end
     amount = math.min(amount, oldFrom)
     accounts[from] = oldFrom - amount
     accounts[to] = oldTo + amount
@@ -755,51 +757,51 @@ local function growPart() -- a function of its own: Luau allows 200 locals in on
 
     -- The number is the charity's name in the save: never change or reuse one.
     local CHARITIES: { any } = {
-        { "Thoughts & Prayers Direct", 5000, "Delivered the same day. Nothing else is.", "Your donation was received with many thoughts. Prayers cost extra." },
-        { "Spare a Buck Foundation", 10000, "One buck at a time. Yours first.", "We asked for one buck. You sent ten thousand. No refunds." },
-        { "Leonida Food Blank", 15000, "The shelves are blank. So is the plan.", "Thanks to you our shelves are full. Of thank-you cards." },
-        { "Gators Without Borders", 25000, "They wrestle paperwork. And gators.", "A gator crossed the county line today because of you. People are running." },
-        { "Adopt-a-Pothole", 40000, "Give a hole a home.", "Meet Kevin. He is three feet wide and lives on your street. He loves tires." },
-        { "Save the Flamingos Fund", 50000, "They stand on one leg to save on shoes.", "Your flamingo now stands on two legs. It looks wrong, but we are proud." },
-        { "The Salvation Barmy", 75000, "Bells, coats and shouting.", "Bless you! A man with a bell will now follow you home." },
-        { "World Wild Pelican Fund", 100000, "Every beak counts.", "Your pelican ate the thank-you letter. And the mailman's hat." },
-        { "Doctors Without Parking", 125000, "They could save you, if they found a spot.", "Your doctor is on the way. Third time around the block." },
-        { "Shell Shelter", 150000, "Homes for homeless hermit crabs.", "A hermit crab moved in today. He already complains about the neighbors." },
-        { "Make-A-Fish Foundation", 200000, "Every kid deserves a fish.", "The kid wanted a dolphin. We explained the budget." },
-        { "The Read Cross", 250000, "First aid for people who don't read.", "Thank you. Please read the attached 400 pages and sign at the cross." },
-        { "Socks for Crocs", 300000, "Four feet each. It adds up.", "The crocs now own 900 socks. We are short two volunteers." },
-        { "Grandmas in Need of Speed", 350000, "Zero to sixty, at eighty.", "Ethel, 82, got her turbo. Please stay off the sidewalk until Sunday." },
-        { "Greenpiece", 500000, "They want a piece. Of the green.", "We took a piece. It was green. The planet says hi." },
-        { "Plant-a-Parking-Lot", 600000, "Because trees don't validate.", "Your parking lot is growing nicely. We water it every morning." },
-        { "World Heat Organization", 750000, "Fighting the cold, one summer at a time.", "It is 97 degrees today. You're welcome." },
-        { "UNIKIDS", 1000000, "For kids of all sizes, mostly small.", "The children thank you. One of them asked for your car." },
-        { "Oxfarm", 1500000, "An ox in every farm.", "We bought the ox. Then the ox bought the farm." },
-        { "Habitat for Vanity", 2500000, "Everyone deserves a second pool.", "A family of two finally has nine bathrooms. They cried. It echoed." },
-        { "Feed the Influencers", 3500000, "They can't eat likes. They tried.", "Lunch was served. Nobody ate, but the photos are amazing." },
-        { "Amnesia International", 5000000, "They never forget. What was the question?", "Thank you for your donation. Who is this?" },
-        { "Save the Mansions Trust", 7500000, "Some only have one helipad.", "The west wing is safe. The butler wept with joy, on schedule." },
-        { "Billionaires in Need", 10000000, "Down to their last yacht.", "Your ten million made a real difference. Nobody noticed." },
+        { "Thoughts & Prayers Direct", 5000, T("Delivered the same day. Nothing else is."), T("Your donation was received with many thoughts. Prayers cost extra.") },
+        { "Spare a Buck Foundation", 10000, T("One buck at a time. Yours first."), T("We asked for one buck. You sent ten thousand. No refunds.") },
+        { "Leonida Food Blank", 15000, T("The shelves are blank. So is the plan."), T("Thanks to you our shelves are full. Of thank-you cards.") },
+        { "Gators Without Borders", 25000, T("They wrestle paperwork. And gators."), T("A gator crossed the county line today because of you. People are running.") },
+        { "Adopt-a-Pothole", 40000, T("Give a hole a home."), T("Meet Kevin. He is three feet wide and lives on your street. He loves tires.") },
+        { "Save the Flamingos Fund", 50000, T("They stand on one leg to save on shoes."), T("Your flamingo now stands on two legs. It looks wrong, but we are proud.") },
+        { "The Salvation Barmy", 75000, T("Bells, coats and shouting."), T("Bless you! A man with a bell will now follow you home.") },
+        { "World Wild Pelican Fund", 100000, T("Every beak counts."), T("Your pelican ate the thank-you letter. And the mailman's hat.") },
+        { "Doctors Without Parking", 125000, T("They could save you, if they found a spot."), T("Your doctor is on the way. Third time around the block.") },
+        { "Shell Shelter", 150000, T("Homes for homeless hermit crabs."), T("A hermit crab moved in today. He already complains about the neighbors.") },
+        { "Make-A-Fish Foundation", 200000, T("Every kid deserves a fish."), T("The kid wanted a dolphin. We explained the budget.") },
+        { "The Read Cross", 250000, T("First aid for people who don't read."), T("Thank you. Please read the attached 400 pages and sign at the cross.") },
+        { "Socks for Crocs", 300000, T("Four feet each. It adds up."), T("The crocs now own 900 socks. We are short two volunteers.") },
+        { "Grandmas in Need of Speed", 350000, T("Zero to sixty, at eighty."), T("Ethel, 82, got her turbo. Please stay off the sidewalk until Sunday.") },
+        { "Greenpiece", 500000, T("They want a piece. Of the green."), T("We took a piece. It was green. The planet says hi.") },
+        { "Plant-a-Parking-Lot", 600000, T("Because trees don't validate."), T("Your parking lot is growing nicely. We water it every morning.") },
+        { "World Heat Organization", 750000, T("Fighting the cold, one summer at a time."), T("It is 97 degrees today. You're welcome.") },
+        { "UNIKIDS", 1000000, T("For kids of all sizes, mostly small."), T("The children thank you. One of them asked for your car.") },
+        { "Oxfarm", 1500000, T("An ox in every farm."), T("We bought the ox. Then the ox bought the farm.") },
+        { "Habitat for Vanity", 2500000, T("Everyone deserves a second pool."), T("A family of two finally has nine bathrooms. They cried. It echoed.") },
+        { "Feed the Influencers", 3500000, T("They can't eat likes. They tried."), T("Lunch was served. Nobody ate, but the photos are amazing.") },
+        { "Amnesia International", 5000000, T("They never forget. What was the question?"), T("Thank you for your donation. Who is this?") },
+        { "Save the Mansions Trust", 7500000, T("Some only have one helipad."), T("The west wing is safe. The butler wept with joy, on schedule.") },
+        { "Billionaires in Need", 10000000, T("Down to their last yacht."), T("Your ten million made a real difference. Nobody noticed.") },
     }
     -- first and last charity of each list
     Grow.modName = "Vice Living"
-    Grow.LISTS = { { "Small change", 1, 7 }, { "Serious money", 8, 17 }, { "Obscene wealth", 18, 24 } }
+    Grow.LISTS = { { T("Small change"), 1, 7 }, { T("Serious money"), 8, 17 }, { T("Obscene wealth"), 18, 24 } }
     -- Titles by the money given in all; before the first one: Professional Cheapskate
-    local FIRST_TITLE = "Professional Cheapskate"
+    local FIRST_TITLE = T("Professional Cheapskate")
     local TITLES: { any } = {
-        { 10000, "Loose Change Hero" }, { 15000, "Eye Contact Avoider" }, { 25000, "Coupon Samaritan" },
-        { 35000, "Tip Jar Titan" }, { 50000, "Guilt Trip Tourist" }, { 75000, "Free Tote Bag Owner" },
-        { 100000, "Checkout Round-Upper" }, { 135000, "Bake Sale Baron" }, { 175000, "Receipt Collector" },
-        { 225000, "Fun Run Walker" }, { 275000, "Thoughts and Prayers Pro" }, { 335000, "Wristband Activist" },
-        { 400000, "Tax Write-Off Artist" }, { 500000, "Hashtag Humanitarian" }, { 650000, "Humblebrag Donor" },
-        { 800000, "Raffle Prize Hoarder" }, { 1000000, "Selfie Philanthropist" }, { 1250000, "Telethon Crier" },
-        { 1500000, "Charity Golf Cheater" }, { 1850000, "Open Bar Altruist" }, { 2250000, "Gala Dinner Regular" },
-        { 2600000, "Shrimp Buffet Benefactor" }, { 3000000, "Silent Auction Shouter" }, { 3500000, "Red Carpet Rescuer" },
-        { 4000000, "Name on a Bench" }, { 4700000, "Parking Spot Namesake" }, { 5500000, "\"Anonymous, Told Everyone\"" },
-        { 6200000, "Ribbon Cutting Addict" }, { 7000000, "Hospital Wing Owner" }, { 8000000, "Keynote Crybaby" },
-        { 9000000, "Giant Check Collector" }, { 10000000, "Offshore Angel" }, { 11000000, "Reputation Launderer" },
-        { 12500000, "Self-Named Foundation" }, { 14000000, "Paid Documentary Hero" }, { 15500000, "Self-Nominated Humanitarian" },
-        { 17000000, "Statue Pending" }, { 18000000, "Stained Glass Model" }, { 19000000, "Halo Fitting Booked" },
-        { 20000000, "Saint of Leonida" },
+        { 10000, T("Loose Change Hero") }, { 15000, T("Eye Contact Avoider") }, { 25000, T("Coupon Samaritan") },
+        { 35000, T("Tip Jar Titan") }, { 50000, T("Guilt Trip Tourist") }, { 75000, T("Free Tote Bag Owner") },
+        { 100000, T("Checkout Round-Upper") }, { 135000, T("Bake Sale Baron") }, { 175000, T("Receipt Collector") },
+        { 225000, T("Fun Run Walker") }, { 275000, T("Thoughts and Prayers Pro") }, { 335000, T("Wristband Activist") },
+        { 400000, T("Tax Write-Off Artist") }, { 500000, T("Hashtag Humanitarian") }, { 650000, T("Humblebrag Donor") },
+        { 800000, T("Raffle Prize Hoarder") }, { 1000000, T("Selfie Philanthropist") }, { 1250000, T("Telethon Crier") },
+        { 1500000, T("Charity Golf Cheater") }, { 1850000, T("Open Bar Altruist") }, { 2250000, T("Gala Dinner Regular") },
+        { 2600000, T("Shrimp Buffet Benefactor") }, { 3000000, T("Silent Auction Shouter") }, { 3500000, T("Red Carpet Rescuer") },
+        { 4000000, T("Name on a Bench") }, { 4700000, T("Parking Spot Namesake") }, { 5500000, "\"Anonymous, Told Everyone\"" },
+        { 6200000, T("Ribbon Cutting Addict") }, { 7000000, T("Hospital Wing Owner") }, { 8000000, T("Keynote Crybaby") },
+        { 9000000, T("Giant Check Collector") }, { 10000000, T("Offshore Angel") }, { 11000000, T("Reputation Launderer") },
+        { 12500000, T("Self-Named Foundation") }, { 14000000, T("Paid Documentary Hero") }, { 15500000, T("Self-Nominated Humanitarian") },
+        { 17000000, T("Statue Pending") }, { 18000000, T("Stained Glass Model") }, { 19000000, T("Halo Fitting Booked") },
+        { 20000000, T("Saint of Leonida") },
     }
 
     local donated: { [string]: number } = {}
@@ -916,29 +918,29 @@ local function growPart() -- a function of its own: Luau allows 200 locals in on
             if ch then return ch.name, ch.name, ch.thanks end
         elseif kind == "i" then
             local t: { string } = {}
-            if a > 0 then table.insert(t, "Interest +" .. money(a) .. ".") end
-            if b > 0 then table.insert(t, "Loan payment -" .. money(b) .. ".") end
-            table.insert(t, "New balance " .. money(c) .. ".")
+            if a > 0 then table.insert(t, T("Interest +") .. money(a) .. ".") end
+            if b > 0 then table.insert(t, T("Loan payment -") .. money(b) .. ".") end
+            table.insert(t, T("New balance ") .. money(c) .. ".")
             if d > 0 then
-                table.insert(t, money(d) .. " of your loan is overdue. No interest until it is paid, and money coming in pays it first.")
+                table.insert(t, money(d) .. T(" of your loan is overdue. No interest until it is paid, and money coming in pays it first."))
             end
-            return "Leonida Account", "Daily summary", table.concat(t, " ")
+            return "Leonida Account", T("Daily summary"), table.concat(t, " ")
         elseif kind == "t" then
-            return "Leonida Account", "New title", string.format("You are now: %s (title %d of %d). Your interest is %s a day.",
+            return "Leonida Account", T("New title"), string.format(T("You are now: %s (title %d of %d). Your interest is %s a day."),
                 Grow.titleName(math.min(a, #TITLES)), a, #TITLES, Grow.percent(rateAt(a)))
         elseif kind == "s" then
             local from = NAMES[(who == "0xFBF1DAE41545B75D" and "0x6B13B6B43F959856") or "0xFBF1DAE41545B75D"]
-            return from, from, from .. " sent you " .. money(a) .. ". It is in your bank account."
+            return from, from, T("{1} sent you {2}. It is in your bank account.", from, money(a))
         elseif kind == "l" then
-            return "Leonida Account", "Your loan", string.format("%s is in your account. %s goes back every day at 23:30, %d times. We know where you bank.",
+            return "Leonida Account", T("Your loan"), string.format(T("%s is in your account. %s goes back every day at 23:30, %d times. We know where you bank."),
                 money(a), money(b), LOAN_DAYS)
         elseif kind == "f" then
-            return "Leonida Account", "Loan paid off", "Your loan is paid off. We already miss you."
+            return "Leonida Account", T("Loan paid off"), T("Your loan is paid off. We already miss you.")
         elseif kind == "o" then
-            return "Leonida Account", "Overdue payment", money(a) .. " from your account went to your overdue loan payment."
-                .. (if b > 0 then " Still overdue: " .. money(b) .. "." else " You are up to date again.")
+            return "Leonida Account", T("Overdue payment"), T("{1} from your account went to your overdue loan payment.", money(a))
+                .. (if b > 0 then T(" Still overdue: ") .. money(b) .. "." else T(" You are up to date again."))
         end
-        return "Leonida Account", "Message", "This message can't be read by this version of the mod."
+        return "Leonida Account", T("Message"), T("This message can't be read by this version of the mod.")
     end
     -- The messages of a character: from, short, text, age, new
     function Grow.inbox(who: string): { any }
@@ -947,7 +949,7 @@ local function growPart() -- a function of its own: Luau allows 200 locals in on
             local from, short, text = words(who, m.code)
             local age = math.max(0, dayCount - m.day)
             table.insert(out, { index = i, from = from, short = short, text = text, new = m.new,
-                age = if age == 0 then "Today" elseif age == 1 then "Yesterday" else tostring(age) .. " days ago" })
+                age = if age == 0 then T("Today") elseif age == 1 then T("Yesterday") else T("{1} days ago", tostring(age)) })
         end
         return out
     end
@@ -968,10 +970,10 @@ local function growPart() -- a function of its own: Luau allows 200 locals in on
 
     function Grow.donate(who: string, id: number): (string?, number, ...string)
         local c = Grow.charity(id)
-        if c == nil then return "Unknown charity.", 0 end
+        if c == nil then return T("Unknown charity."), 0 end
         local have = accounts[who] or 0
         if have < c.price then
-            return "Your account has " .. money(have) .. ". " .. c.name .. " needs " .. money(c.price) .. ".", 0
+            return T("Your account has ") .. money(have) .. ". " .. c.name .. T(" needs ") .. money(c.price) .. ".", 0
         end
         local oldTotal = donated[who]
         local before = levelAt(oldTotal or 0)
@@ -984,10 +986,10 @@ local function growPart() -- a function of its own: Luau allows 200 locals in on
         local level = levelAt(donated[who])
         addMessage(who, "c." .. tostring(id))
         notice(who, "c." .. tostring(id), THANKS_DELAY)
-        local text = "Donated " .. money(c.price) .. " to " .. c.name .. "."
+        local text = T("Donated ") .. money(c.price) .. T(" to ") .. c.name .. "."
         if level > before then
             addMessage(who, "t." .. tostring(level))
-            text ..= " New title: " .. Grow.titleName(level) .. "!"
+            text ..= T(" New title: ") .. Grow.titleName(level) .. "!"
         end
         vise.log(string.format("[leonida] %s donated %s to %s, %s in all (title %d), account %s", NAMES[who] or who,
             money(c.price), c.name, money(donated[who]), level, money(accounts[who])))
@@ -1013,14 +1015,28 @@ local function growPart() -- a function of its own: Luau allows 200 locals in on
         if limit > 0 and table.find(out, limit) == nil then table.insert(out, limit) end
         return out
     end
-    Grow.LOAN_NONE = "Loans start at " .. money(LOAN_STEP) .. ". Put at least " .. money(LOAN_STEP / 2) .. " in your account first."
+    -- These lists are built once. Keep their original keys across language switches.
+    local labels = {}
+    local function bind(row, field)
+        table.insert(labels, {row, field, row[field]})
+    end
+    for _, c in CHARITIES do bind(c, 3) bind(c, 4) end
+    for _, title in TITLES do bind(title, 2) end
+    for _, list in Grow.LISTS do bind(list, 1) end
+    Grow.bindLabel = bind
+    function Grow.refreshLabels()
+        for _, label in labels do label[1][label[2]] = T(label[3]) end
+        FIRST_TITLE = T("Professional Cheapskate")
+        Grow.LOAN_NONE = T("Loans start at ") .. money(LOAN_STEP) .. T(". Put at least ") .. money(LOAN_STEP / 2) .. T(" in your account first.")
+    end
+    Grow.refreshLabels()
     Grow.FEE, Grow.DAYS, Grow.LOAN_MAX = LOAN_FEE, LOAN_DAYS, LOAN_MAX
 
     function Grow.borrow(who: string, amount: number): (string?, number, ...string)
-        if loans[who] then return "Pay back your loan first. One at a time.", 0 end
+        if loans[who] then return T("Pay back your loan first. One at a time."), 0 end
         local limit = Grow.loanLimit(who)
         if limit < LOAN_STEP then return Grow.LOAN_NONE, 0 end
-        if amount > limit then return "You can borrow up to " .. money(limit) .. " right now.", 0 end
+        if amount > limit then return T("You can borrow up to ") .. money(limit) .. T(" right now."), 0 end
         local old = accounts[who] or 0
         local part = Grow.loanPart(amount)
         loans[who] = { amount = amount, left = math.floor(amount * (1 + LOAN_FEE) + 0.5), part = part, due = 0 }
@@ -1034,7 +1050,7 @@ local function growPart() -- a function of its own: Luau allows 200 locals in on
         addMessage(who, string.format("l.%d.%d", amount, part))
         addHistory(who, "O", amount)
         Grow.did(who, "loan", amount)
-        return nil, amount, "Borrowed " .. money(amount) .. ". " .. money(part) .. " goes back every day at 23:30, " .. tostring(LOAN_DAYS) .. " times."
+        return nil, amount, T("Borrowed ") .. money(amount) .. ". " .. money(part) .. T(" goes back every day at 23:30, ") .. tostring(LOAN_DAYS) .. T(" times.")
     end
 
     -- Takes up to this much from the account for the loan (the caller saves). Returns how much.
@@ -1055,10 +1071,10 @@ local function growPart() -- a function of its own: Luau allows 200 locals in on
     -- all: the whole loan, else one installment
     function Grow.repay(who: string, all: boolean): (string?, number, ...string)
         local l = loans[who]
-        if l == nil then return "You have no loan.", 0 end
+        if l == nil then return T("You have no loan."), 0 end
         local want = if all then l.left else math.min(l.part, l.left)
         local have = accounts[who] or 0
-        if have < want then return "You need " .. money(want) .. " in your account for that. It has " .. money(have) .. ".", 0 end
+        if have < want then return T("You need ") .. money(want) .. T(" in your account for that. It has ") .. money(have) .. ".", 0 end
         local paid = payLoan(who, want)
         local left = loans[who]
         vise.log(string.format("[leonida] %s paid %s on the loan early, %s left, account %s", NAMES[who] or who, money(paid),
@@ -1066,7 +1082,7 @@ local function growPart() -- a function of its own: Luau allows 200 locals in on
         saveOrRetry("loan payment")
         addHistory(who, "Q", paid)
         Grow.did(who, "paid", paid)
-        return nil, paid, if left then "Paid " .. money(paid) .. ". " .. money(left.left) .. " left." else "Your loan is paid off."
+        return nil, paid, if left then T("Paid ") .. money(paid) .. ". " .. money(left.left) .. T(" left.") else T("Your loan is paid off.")
     end
     -- An overdue installment is taken as soon as there is money in the account.
     function Grow.collect()
@@ -1079,7 +1095,7 @@ local function growPart() -- a function of its own: Luau allows 200 locals in on
                 saveOrRetry("overdue loan payment")
                 addHistory(who, "Q", paid)
                 vise.log(string.format("[leonida] overdue loan payment of %s taken from %s, still overdue %s", money(paid), NAMES[who] or who, money(still)))
-                pendingNotice = money(paid) .. " went to your overdue loan payment."
+                pendingNotice = money(paid) .. T(" went to your overdue loan payment.")
                 return -- the table may have changed; the other character's turn is on the next tick
             end
         end
@@ -1214,25 +1230,25 @@ local function growPart() -- a function of its own: Luau allows 200 locals in on
     local function summary(who: string): string?
         local t: { string } = {}
         local function n(what: string): number return math.max(0, moved[what] or 0) end
-        if n("in") > 0 then table.insert(t, money(n("in")) .. " deposited.") end
+        if n("in") > 0 then table.insert(t, T("{1} deposited.", money(n("in")))) end
         local out: { string } = {}
-        if n("pocket") > 0 then table.insert(out, money(n("pocket")) .. " to your pocket") end
-        if n("buckme") > 0 then table.insert(out, money(n("buckme")) .. " to BuckMe") end
+        if n("pocket") > 0 then table.insert(out, T("{1} to your pocket", money(n("pocket")))) end
+        if n("buckme") > 0 then table.insert(out, T("{1} to BuckMe", money(n("buckme")))) end
         if #out > 0 then table.insert(t, table.concat(out, ", ") .. ".") end
-        if n("sent") > 0 then table.insert(t, money(n("sent")) .. " sent to " .. (NAMES[otherOf(who) or ""] or "?") .. ".") end
-        if n("gave") > 0 then table.insert(t, money(n("gave")) .. " donated.") end
-        if n("modin") > 0 then table.insert(t, money(n("modin")) .. " from " .. Grow.modName .. ".") end
-        if n("mod") > 0 then table.insert(t, money(n("mod")) .. " paid to " .. Grow.modName .. ".") end
-        if n("loan") > 0 then table.insert(t, money(n("loan")) .. " loan added.") end
+        if n("sent") > 0 then table.insert(t, T("{1} sent to {2}.", money(n("sent")), NAMES[otherOf(who) or ""] or "?")) end
+        if n("gave") > 0 then table.insert(t, T("{1} donated.", money(n("gave")))) end
+        if n("modin") > 0 then table.insert(t, T("{1} from {2}.", money(n("modin")), Grow.modName)) end
+        if n("mod") > 0 then table.insert(t, T("{1} paid to {2}.", money(n("mod")), Grow.modName)) end
+        if n("loan") > 0 then table.insert(t, T("{1} loan added.", money(n("loan")))) end
         if n("paid") > 0 then
             local l = loans[who]
-            table.insert(t, money(n("paid")) .. " paid on your loan. "
-                .. (if l then money(l.left) .. " left to pay." else "It is paid off."))
+            table.insert(t, T("{1} paid on your loan. ", money(n("paid")))
+                .. (if l then T("{1} left to pay.", money(l.left)) else T("It is paid off.")))
             if #t == 1 then return t[1] end
         end
         if #t == 0 then return nil end
         local less = n("pocket") + n("buckme") + n("sent") + n("gave") + n("mod") + n("paid") > 0
-        return table.concat(t, " ") .. " " .. money(accounts[who] or 0) .. (if less then " left" else "") .. " in your account."
+        return table.concat(t, " ") .. " " .. T(if less then "{1} left in your account." else "{1} in your account.", money(accounts[who] or 0))
     end
     -- The next notice for the character being played, or nil: from, text
     function Grow.nextNotice(now: number, who: string?): (string?, string?)
@@ -1257,7 +1273,7 @@ local function growPart() -- a function of its own: Luau allows 200 locals in on
     -------------------------------- a clean start
     -- Empties everything the mod keeps in this save.
     function Grow.startFresh(who: string): (string?, number, ...string)
-        if debit or #lateChecks > 0 then return "One moment, a transfer is still being checked.", 0 end
+        if debit or #lateChecks > 0 then return T("One moment, a transfer is still being checked."), 0 end
         local before = encode()
         local date, count = lastDate, dayCount
         table.clear(accounts) table.clear(history) table.clear(news)
@@ -1274,7 +1290,7 @@ local function growPart() -- a function of its own: Luau allows 200 locals in on
         table.clear(watches)
         table.clear(Phone.dots)
         vise.log("[leonida] START FRESH: everything of this save cleared. It was: " .. before)
-        return nil, 0, "Done. Your bank starts from zero in this save."
+        return nil, 0, T("Done. Your bank starts from zero in this save.")
     end
 end
 growPart()
@@ -1367,17 +1383,17 @@ local function amountOf(a: number): number
 end
 
 -- done: the message after a successful transaction (%s = amount booked)
-local DEPOSIT_CASH: Action = { text = "CASH TO ACCOUNT", done = "Deposited %s.", amounts = AMOUNTS_CASH, accent = "cash", run = function(who, a)
+local DEPOSIT_CASH: Action = { text = T("CASH TO ACCOUNT"), done = T("Deposited %s."), amounts = AMOUNTS_CASH, accent = "cash", run = function(who, a)
     return deposit(who, WALLET, amountOf(a)) end }
-local WITHDRAW_CASH: Action = { text = "ACCOUNT TO CASH", done = "Withdrew %s.", amounts = AMOUNTS_CASH, accent = "cash", run = function(who, a)
+local WITHDRAW_CASH: Action = { text = T("ACCOUNT TO CASH"), done = T("Withdrew %s."), amounts = AMOUNTS_CASH, accent = "cash", run = function(who, a)
     return withdraw(who, WALLET, amountOf(a), walletRoom()) end }
-local FROM_BUCKME: Action = { text = "BUCKME TO ACCOUNT", done = "Moved %s from BuckMe.", amounts = AMOUNTS_BUCKME, accent = "buckme", run = function(who, a)
+local FROM_BUCKME: Action = { text = T("BUCKME TO ACCOUNT"), done = T("Moved %s from BuckMe."), amounts = AMOUNTS_BUCKME, accent = "buckme", run = function(who, a)
     return fromBuckMe(who, amountOf(a)) end }
-local TO_BUCKME: Action = { text = "ACCOUNT TO BUCKME", done = "Moved %s to BuckMe.", amounts = AMOUNTS_BUCKME, accent = "buckme", showsLimit = true, showsRoom = true, run = function(who, a)
+local TO_BUCKME: Action = { text = T("ACCOUNT TO BUCKME"), done = T("Moved %s to BuckMe."), amounts = AMOUNTS_BUCKME, accent = "buckme", showsLimit = true, showsRoom = true, run = function(who, a)
     return withdraw(who, BANK, amountOf(a), buckmeRoom()) end }
-local SEND: Action = { text = "SEND", done = "Sent %s.", amounts = AMOUNTS_SEND,
-    label = function(who) return "SEND TO " .. string.upper(NAMES[otherOf(who) or ""] or "?") end,
-    doneFor = function(who) return "Sent %s to " .. (NAMES[otherOf(who) or ""] or "?") .. "." end,
+local SEND: Action = { text = T("SEND"), done = T("Sent %s."), amounts = AMOUNTS_SEND,
+    label = function(who) return T("SEND TO ") .. string.upper(NAMES[otherOf(who) or ""] or "?") end,
+    doneFor = function(who) return T("Sent %s to ") .. (NAMES[otherOf(who) or ""] or "?") .. "." end,
     -- Only once the other character has been played in this save (so not while the
     -- story hasn't introduced them yet, for example Lucia in prison at the start)
     only = function(who)
@@ -1386,25 +1402,25 @@ local SEND: Action = { text = "SEND", done = "Sent %s.", amounts = AMOUNTS_SEND,
     end,
     run = function(who, a)
         local to = otherOf(who)
-        if to == nil then return "Not available for this character.", 0 end
+        if to == nil then return T("Not available for this character."), 0 end
         return transfer(who, to, amountOf(a))
     end }
-local HISTORY: Action = { text = "HISTORY", done = "", amounts = {}, isHistory = true,
+local HISTORY: Action = { text = T("HISTORY"), done = "", amounts = {}, isHistory = true,
     run = function(_who, _a) return nil, 0 end }
 
 -- QUICK: one press, everything that fits (BuckMe keeps $1, the pocket holds WALLET_CAP,
 -- BuckMe stops at its limit). The list stays open, the result shows on the panel.
-local DEPOSIT_ALL_CASH: Action = { text = "DEPOSIT ALL CASH", done = "Deposited %s.", amounts = {}, instant = true, accent = "cash",
-    short = "All cash", preview = function(_who) return balance(WALLET) or 0 end,
+local DEPOSIT_ALL_CASH: Action = { text = T("DEPOSIT ALL CASH"), done = T("Deposited %s."), amounts = {}, instant = true, accent = "cash",
+    short = T("All cash"), preview = function(_who) return balance(WALLET) or 0 end,
     run = function(who, _a) return deposit(who, WALLET, amountOf(ALL)) end }
-local DEPOSIT_ALL_BUCKME: Action = { text = "DEPOSIT ALL BUCKME", done = "Moved %s from BuckMe.", amounts = {}, instant = true, accent = "buckme",
-    short = "All BuckMe", preview = function(_who) return (balance(BANK) or 1) - 1 end,
+local DEPOSIT_ALL_BUCKME: Action = { text = T("DEPOSIT ALL BUCKME"), done = T("Moved %s from BuckMe."), amounts = {}, instant = true, accent = "buckme",
+    short = T("All BuckMe"), preview = function(_who) return (balance(BANK) or 1) - 1 end,
     run = function(who, _a) return fromBuckMe(who, amountOf(ALL)) end }
-local FILL_POCKET: Action = { text = "FILL POCKET", done = "Withdrew %s.", amounts = {}, instant = true, accent = "cash",
-    short = "Fill pocket", preview = function(who) return math.min(accounts[who] or 0, walletRoom()) end,
+local FILL_POCKET: Action = { text = T("FILL POCKET"), done = T("Withdrew %s."), amounts = {}, instant = true, accent = "cash",
+    short = T("Fill pocket"), preview = function(who) return math.min(accounts[who] or 0, walletRoom()) end,
     run = function(who, _a) return withdraw(who, WALLET, amountOf(ALL), walletRoom()) end }
-local FILL_BUCKME: Action = { text = "FILL BUCKME", done = "Moved %s to BuckMe.", amounts = {}, instant = true, accent = "buckme",
-    short = "Fill BuckMe", preview = function(who)
+local FILL_BUCKME: Action = { text = T("FILL BUCKME"), done = T("Moved %s to BuckMe."), amounts = {}, instant = true, accent = "buckme",
+    short = T("Fill BuckMe"), preview = function(who)
         if (balance(BANK) or 0) <= 0 then return 0 end
         return math.min(accounts[who] or 0, buckmeRoom())
     end,
@@ -1412,15 +1428,15 @@ local FILL_BUCKME: Action = { text = "FILL BUCKME", done = "Moved %s to BuckMe."
     run = function(who, _a) return withdraw(who, BANK, amountOf(ALL), buckmeRoom()) end }
 
 -- Everything in the pocket goes to the account, except the amount picked.
-local KEEP_IN_POCKET: Action = { text = "KEEP IN POCKET", done = "Deposited %s.", amounts = { 500, 1000, 2500, 5000, 10000 }, accent = "cash",
-    rowLabel = function(a) return "KEEP " .. money(a) end,
+local KEEP_IN_POCKET: Action = { text = T("KEEP IN POCKET"), done = T("Deposited %s."), amounts = { 500, 1000, 2500, 5000, 10000 }, accent = "cash",
+    rowLabel = function(a) return T("KEEP ") .. money(a) end,
     run = function(who, a)
         local have = balance(WALLET)
         if have == nil then return MSG_UNREADABLE, 0 end
-        if have <= a then return "You have " .. money(have) .. " in your pocket. Nothing to deposit.", 0 end
+        if have <= a then return T("You have ") .. money(have) .. T(" in your pocket. Nothing to deposit."), 0 end
         local why, moved = deposit(who, WALLET, have - a)
         if why then return why, moved end
-        return nil, moved, "Deposited " .. money(moved) .. ". " .. money(have - moved) .. " stays in your pocket."
+        return nil, moved, T("Deposited ") .. money(moved) .. ". " .. money(have - moved) .. T(" stays in your pocket.")
     end }
 
 -- BUCKME LIMIT: pick the story's limit for this save, or AUTOMATIC.
@@ -1435,15 +1451,15 @@ local function pickLimit(limit: number): (string?, number, ...string)
     end
     vise.log("[leonida] BuckMe limit picked: " .. (if chosenLimit then money(chosenLimit) else "automatic"))
     if chosenLimit == nil then
-        return nil, 0, "BuckMe limit: automatic (" .. money(buckmeLimit()) .. " now)."
+        return nil, 0, T("BuckMe limit: automatic (") .. money(buckmeLimit()) .. T(" now).")
     end
-    return nil, 0, "BuckMe limit set to " .. money(chosenLimit) .. "."
+    return nil, 0, T("BuckMe limit set to ") .. money(chosenLimit) .. "."
 end
 local BUCKME_LIMIT_PICK: Action = {
-    text = "BUCKME LIMIT", done = "", amounts = TIER_ROWS, showsLimit = true,
+    text = T("BUCKME LIMIT"), done = "", amounts = TIER_ROWS, showsLimit = true,
     rowLabel = function(a)
-        if a == AUTO then return "AUTOMATIC" end
-        return money(a) .. " - CHAPTER " .. tostring(table.find(BUCKME_TIERS, a) or "?")
+        if a == AUTO then return T("AUTOMATIC") end
+        return money(a) .. T(" - CHAPTER ") .. tostring(table.find(BUCKME_TIERS, a) or "?")
     end,
     -- not needed when the game itself says how much fits (VISE 0.9.1)
     only = function(_who) return BUCKME_LIMIT <= 0 and gameBankRoom() == nil end,
@@ -1453,9 +1469,9 @@ local BUCKME_LIMIT_PICK: Action = {
 -- The first list: a few headings, each opening its own short list (then BACK).
 type Group = { text: string, accent: string?, items: { Action }, info: ((who: string) -> { string })? }
 local GROUPS: { Group } = {
-    { text = "QUICK", items = { DEPOSIT_ALL_CASH, DEPOSIT_ALL_BUCKME, KEEP_IN_POCKET, FILL_POCKET, FILL_BUCKME } },
-    { text = "CASH AND BUCKME", items = { DEPOSIT_CASH, WITHDRAW_CASH, FROM_BUCKME, TO_BUCKME } },
-    { text = "ACCOUNT", items = { SEND, HISTORY, BUCKME_LIMIT_PICK } },
+    { text = T("QUICK"), items = { DEPOSIT_ALL_CASH, DEPOSIT_ALL_BUCKME, KEEP_IN_POCKET, FILL_POCKET, FILL_BUCKME } },
+    { text = T("CASH AND BUCKME"), items = { DEPOSIT_CASH, WITHDRAW_CASH, FROM_BUCKME, TO_BUCKME } },
+    { text = T("ACCOUNT"), items = { SEND, HISTORY, BUCKME_LIMIT_PICK } },
 }
 
 -- $50K, $1.5M: for the rows of the charities
@@ -1470,44 +1486,44 @@ do
     local function loanInfo(who: string): { string }
         local l = Grow.loan(who)
         if l == nil then
-            return { "You can borrow: " .. money(Grow.loanLimit(who)), string.format("Fee %d%%, paid back in", Grow.FEE * 100),
-                tostring(Grow.DAYS) .. " days" }
+            return { T("You can borrow: ") .. money(Grow.loanLimit(who)), string.format(T("Fee %d%%, paid back in"), Grow.FEE * 100),
+                tostring(Grow.DAYS) .. T(" days") }
         end
-        local t = { "Loan left: " .. money(l.left), "Every day: " .. money(math.min(l.part, l.left)) }
-        if l.due > 0 then table.insert(t, "Overdue: " .. money(l.due)) end
+        local t = { T("Loan left: ") .. money(l.left), T("Every day: ") .. money(math.min(l.part, l.left)) }
+        if l.due > 0 then table.insert(t, T("Overdue: ") .. money(l.due)) end
         return t
     end
     local function donorInfo(who: string): { string }
         local d = Grow.donor(who)
         local t = wrapLines(d.title)
-        table.insert(t, "Donated: " .. money(d.total))
-        table.insert(t, "Interest: " .. Grow.percent(d.rate) .. " a day")
+        table.insert(t, T("Donated: ") .. money(d.total))
+        table.insert(t, T("Interest: ") .. Grow.percent(d.rate) .. T(" a day"))
         return t
     end
-    Grow.BORROW = { text = "BORROW", done = "", amounts = {}, accent = "buckme", empty = Grow.LOAN_NONE, info = loanInfo,
+    Grow.BORROW = { text = T("BORROW"), done = "", amounts = {}, accent = "buckme", empty = Grow.LOAN_NONE, info = loanInfo,
         only = function(who) return Grow.loan(who) == nil end,
         amountsFor = function(who) return Grow.loanRows(who) end,
         ask = function(_who, a)
-            return { string.format("Borrow %s? You pay back %s: %s every day at 23:30, %d times.", money(a),
+            return { string.format(T("Borrow %s? You pay back %s: %s every day at 23:30, %d times."), money(a),
                 money(Grow.loanPart(a) * Grow.DAYS), money(Grow.loanPart(a)), Grow.DAYS) }
         end,
-        yes = function(a) return "YES, BORROW " .. money(a) end,
+        yes = function(a) return T("YES, BORROW ") .. money(a) end,
         run = function(who, a) return Grow.borrow(who, a) end } :: Action
-    Grow.PAY_ONE = { text = "PAY ONE INSTALLMENT", done = "", amounts = {}, accent = "buckme", direct = true, info = loanInfo,
+    Grow.PAY_ONE = { text = T("PAY ONE INSTALLMENT"), done = "", amounts = {}, accent = "buckme", direct = true, info = loanInfo,
         only = function(who) return Grow.loan(who) ~= nil end,
         ask = function(who, _a)
             local l = Grow.loan(who)
-            return { "Pay one installment now, " .. money(if l then math.min(l.part, l.left) else 0) .. "?" }
+            return { T("Pay one installment now, ") .. money(if l then math.min(l.part, l.left) else 0) .. "?" }
         end,
-        yes = function(_a) return "YES, PAY" end,
+        yes = function(_a) return T("YES, PAY") end,
         run = function(who, _a) return Grow.repay(who, false) end } :: Action
-    Grow.PAY_OFF = { text = "PAY OFF THE LOAN", done = "", amounts = {}, accent = "buckme", direct = true, info = loanInfo,
+    Grow.PAY_OFF = { text = T("PAY OFF THE LOAN"), done = "", amounts = {}, accent = "buckme", direct = true, info = loanInfo,
         only = function(who) return Grow.loan(who) ~= nil end,
         ask = function(who, _a)
             local l = Grow.loan(who)
-            return { "Pay off the whole loan now, " .. money(if l then l.left else 0) .. "?" }
+            return { T("Pay off the whole loan now, ") .. money(if l then l.left else 0) .. "?" }
         end,
-        yes = function(_a) return "YES, PAY IT OFF" end,
+        yes = function(_a) return T("YES, PAY IT OFF") end,
         run = function(who, _a) return Grow.repay(who, true) end } :: Action
     -- One list for each size of charity; a row's "amount" is the charity's number
     Grow.GIVE = {}
@@ -1518,22 +1534,31 @@ do
             rowLabel = function(id) return Grow.short(Grow.charity(id).price) .. " " .. Grow.charity(id).name end,
             ask = function(_who, id)
                 local c = Grow.charity(id)
-                return { c.about .. " Donate " .. money(c.price) .. " to " .. c.name .. "?" }
+                return { c.about .. T(" Donate ") .. money(c.price) .. T(" to ") .. c.name .. "?" }
             end,
-            yes = function(id) return "YES, DONATE " .. money(Grow.charity(id).price) end,
+            yes = function(id) return T("YES, DONATE ") .. money(Grow.charity(id).price) end,
             run = function(who, id) return Grow.donate(who, id) end } :: Action)
     end
     -- START FRESH: for a new story that still shows the accounts of the one before it
-    local fresh: Action = { text = "START FRESH", done = "", amounts = {}, direct = true,
+    local fresh: Action = { text = T("START FRESH"), done = "", amounts = {}, direct = true,
         ask = function(_who, _a)
-            return { "Start fresh? This empties the bank in this save, for Jason and Lucia: balances, history, loans, donations and messages.",
-                "Really sure? The money in both accounts is gone for good." }
+            return { T("Start fresh? This empties the bank in this save, for Jason and Lucia: balances, history, loans, donations and messages."),
+                T("Really sure? The money in both accounts is gone for good.") }
         end,
-        yes = function(_a) return "YES, EMPTY EVERYTHING" end,
+        yes = function(_a) return T("YES, EMPTY EVERYTHING") end,
         run = function(who, _a) return Grow.startFresh(who) end }
     table.insert(GROUPS[3].items, fresh)
-    table.insert(GROUPS, 3, { text = "LOAN", accent = "buckme", info = loanInfo, items = { Grow.BORROW, Grow.PAY_ONE, Grow.PAY_OFF } })
-    table.insert(GROUPS, 4, { text = "DONATE", info = donorInfo, items = Grow.GIVE })
+    table.insert(GROUPS, 3, { text = T("LOAN"), accent = "buckme", info = loanInfo, items = { Grow.BORROW, Grow.PAY_ONE, Grow.PAY_OFF } })
+    table.insert(GROUPS, 4, { text = T("DONATE"), info = donorInfo, items = Grow.GIVE })
+end
+
+for _, group in GROUPS do
+    Grow.bindLabel(group, "text")
+    for _, action in group.items do
+        for _, field in {"text", "done", "short"} do
+            if action[field] then Grow.bindLabel(action, field) end
+        end
+    end
 end
 
 -- The headings and actions shown to this character, in menu order (empty headings left out).
@@ -1678,7 +1703,7 @@ local function refreshPanel()
     -- In the TO BUCKME list: the BuckMe limit in use, so players see why it stops where
     -- it does. In automatic mode also how the limit rises.
     if m.action and m.action.isHistory then
-        table.insert(lines, { "Last transactions, newest first.", UI.look.colors.footer })
+        table.insert(lines, { T("Last transactions, newest first."), UI.look.colors.footer })
     end
     -- In QUICK: what each row would move right now
     if m.group and m.action == nil and m.group.items[1] and m.group.items[1].instant then
@@ -1692,14 +1717,14 @@ local function refreshPanel()
     end
     if m.action and m.action.showsLimit then
         if m.action.showsRoom then
-            table.insert(lines, "Room left: " .. money(math.max(0, buckmeRoom())))
+            table.insert(lines, T("Room left: ") .. money(math.max(0, buckmeRoom())))
         end
         if gameBankRoom() ~= nil then
-            table.insert(lines, { "(the game's own BuckMe limit)", UI.look.colors.footer })
+            table.insert(lines, { T("(the game's own BuckMe limit)"), UI.look.colors.footer })
         else
-            local how = if BUCKME_LIMIT > 0 then "set in the file"
-                elseif chosenLimit then "picked by you" else "automatic"
-            table.insert(lines, { "BuckMe limit: " .. money(buckmeLimit()), UI.look.colors.footer })
+            local how = if BUCKME_LIMIT > 0 then T("set in the file")
+                elseif chosenLimit then T("picked by you") else T("AUTOMATIC")
+            table.insert(lines, { T("BuckMe limit: ") .. money(buckmeLimit()), UI.look.colors.footer })
             table.insert(lines, { "(" .. how .. ")", UI.look.colors.footer })
         end
     end
@@ -1710,7 +1735,7 @@ local function refreshPanel()
     local name = NAMES[m.who]
     local kind = (m.sure and m.sure.action.accent) or (m.action and m.action.accent) or (m.group and m.group.accent)
     local fields = {
-        title = if name then name .. "'s Account" else "Leonida Account",
+        title = if name then T("{1}'s Account", name) else "Leonida Account",
         value = money(accounts[m.who] or 0),
         lines = lines,
         -- the HUD's own colours: cash green, BuckMe purple
@@ -1756,29 +1781,29 @@ local function draw(highlight: number?)
     local rows: { any } = {}
     local stay = false
     if m.locked then
-        table.insert(rows, rowText("CLOSE"))
+        table.insert(rows, rowText(T("CLOSE")))
     elseif m.sure then
-        table.insert(rows, rowText("NO, GO BACK")) -- first, so a double press does nothing
-        table.insert(rows, rowText(if m.sure.action.yes then m.sure.action.yes(m.sure.amount) else "YES"))
+        table.insert(rows, rowText(T("NO, GO BACK"))) -- first, so a double press does nothing
+        table.insert(rows, rowText(if m.sure.action.yes then m.sure.action.yes(m.sure.amount) else T("YES")))
     elseif m.action and m.action.isHistory then
         -- BACK first, then the last 10 transactions greyed (A on them does nothing)
-        table.insert(rows, rowText("BACK"))
+        table.insert(rows, rowText(T("BACK")))
         local past = historyLines(m.who, HISTORY_ROWS)
-        if #past == 0 then table.insert(rows, { text = rowText("No transactions yet"), enabled = false }) end
+        if #past == 0 then table.insert(rows, { text = rowText(T("No transactions yet")), enabled = false }) end
         for _, line in past do table.insert(rows, { text = rowText(line), enabled = false }) end
     elseif m.group == nil then
         for _, g in m.groups do table.insert(rows, rowText(g.text)) end
-        table.insert(rows, rowText("CLOSE"))
+        table.insert(rows, rowText(T("CLOSE")))
     elseif m.action == nil then
         -- stays open, so a QUICK action can be pressed again; others switch lists
         for _, a in m.group.items do table.insert(rows, rowText(if a.label then a.label(m.who) else a.text)) end
-        table.insert(rows, rowText("BACK"))
+        table.insert(rows, rowText(T("BACK")))
         stay = true
     else
         local label = m.action.rowLabel
         m.amounts = if m.action.amountsFor then m.action.amountsFor(m.who) else m.action.amounts
         for _, a in m.amounts do
-            table.insert(rows, rowText(if label then label(a) elseif a == ALL then "ALL" else money(a)))
+            table.insert(rows, rowText(if label then label(a) elseif a == ALL then T("ALL") else money(a)))
         end
         stay = true
     end
@@ -1991,7 +2016,7 @@ local function menuTick()
         elseif action.direct then
             askFirst(m, action, ALL)
         elseif action.amountsFor and #action.amountsFor(m.who) == 0 then
-            notify(action.empty or "Nothing to pick here.", true)
+            notify(action.empty or T("Nothing to pick here."), true)
             switchTo(group, nil, row or 1)
         else
             notify(nil)
@@ -2089,7 +2114,7 @@ local function scan()
     -- Same teller and the prompt is still there: leave it
     if h == teller and promptId and Prompt.exists(promptId) then return end
     dropPrompt()
-    local id, why = Prompt.on(h, "BANK ACCOUNT", 0, 0, PROMPT_HEIGHT)
+    local id, why = Prompt.on(h, T("BANK ACCOUNT"), 0, 0, PROMPT_HEIGHT)
     if id == nil then
         vise.log("[leonida] prompt not created: " .. tostring(why))
         return
@@ -2121,7 +2146,7 @@ end
 local hintPanel: any = nil
 local hintUntil = 0
 -- Its own small box: the icon, three gold stripes, the text. NOTICE_SIZE sets how big it is.
-local INTRO = "Open the bank app on your phone, or walk up to any bank teller."
+local INTRO = T("Open the bank app on your phone, or walk up to any bank teller.")
 local function noticeBox(body: string): any
     if type(UI.hud) ~= "function" then return UI.panel({ title = "Leonida Account", lines = wrapLines(body) }) end
     local D = UI.draw
@@ -2246,8 +2271,8 @@ local function checkNews(now: number)
     if amount > 0 then Grow.message(who, "s." .. tostring(amount)) end
     saveOrRetry("money received notice")
     if amount <= 0 then return end
-    local from = NAMES[otherOf(who) or ""] or "Someone"
-    local body = from .. " sent you " .. money(amount) .. ". It is in your bank account."
+    local from = NAMES[otherOf(who) or ""] or T("Someone")
+    local body = T("{1} sent you {2}. It is in your bank account.", from, money(amount))
     vise.log("[leonida] told " .. (NAMES[who] or who) .. ": " .. body)
     Grow.push(who, body)
     if not Phone.shown then Phone.dots[who] = true end -- red dot on the app until it is opened
@@ -2412,16 +2437,16 @@ local function checkClosedBranch(now: number)
     local routed = false
     if other and GPS_TO_OPEN_BANK then routed = startRoute(other, now) end
     if other and routed then
-        showHint("No bank teller here right now. Waypoint set to " .. other.name .. ", " .. other.area
+        showHint(T("No bank teller here right now. Waypoint set to ") .. other.name .. ", " .. other.area
             .. " (" .. distanceText(far) .. ").")
     elseif other then
-        showHint("No bank teller here right now. Nearest branch: " .. other.name .. ", " .. other.area
+        showHint(T("No bank teller here right now. Nearest branch: ") .. other.name .. ", " .. other.area
             .. " (" .. distanceText(far) .. ").")
     else
-        showHint("No bank teller here right now. Try another bank branch.")
+        showHint(T("No bank teller here right now. Try another bank branch."))
     end
     vise.log(string.format("[leonida] no-teller notice at %s, %s (%.1f, %.1f)%s", door.name, door.area, x, y,
-        if other then (if routed then ", waypoint to " else ", nearest ") .. other.name .. ", " .. other.area else ""))
+        if other then (if routed then T(", waypoint to ") else T(", nearest ")) .. other.name .. ", " .. other.area else ""))
 end
 
 -- Bank signs on the map, through VISE's game UI library: a pin of its own for every bank.
@@ -2489,10 +2514,10 @@ local function placeBankBlips()
     -- Without the picture, a plain row; without rows, plain signs.
     if bankRow == nil then
         local rok, row, rwhy = pcall(GameUI.map.row, "leonida_banks",
-            { label = "Leonida Banks", image = "leonida_account/bank_row.png" })
+            { label = T("Leonida Banks"), image = "leonida_account/bank_row.png" })
         if not (rok and type(row) == "number") then
             vise.log("[leonida] map row picture not taken: " .. tostring(if rok then rwhy else row))
-            rok, row, rwhy = pcall(GameUI.map.row, "leonida_banks", { label = "Leonida Banks" })
+            rok, row, rwhy = pcall(GameUI.map.row, "leonida_banks", { label = T("Leonida Banks") })
         end
         if rok and type(row) == "number" then
             bankRow = row
@@ -2569,20 +2594,20 @@ local function linkTick()
                     balance = if who and name then accounts[who] or 0 else 0, error = err or "" })
             end
             if who == nil or name == nil then
-                answer(false, if ready then "This character has no account." else "The bank is unavailable right now.")
+                answer(false, if ready then T("This character has no account.") else T("The bank is unavailable right now."))
             elseif op == "balance" then
                 amount = 0
                 answer(true)
             elseif amount <= 0 then
-                answer(false, "No amount.")
+                answer(false, T("No amount."))
             elseif op == "take" then
                 if have < amount then
-                    answer(false, "Not enough in your account (" .. money(have) .. ").")
+                    answer(false, T("Not enough in your account (") .. money(have) .. ").")
                 else
                     accounts[who] = have - amount
                     if save() then
                         addHistory(who, "P", amount)
-                        local note = if type(p.note) == "string" and p.note ~= "" then p.note else "a purchase"
+                        local note = if type(p.note) == "string" and p.note ~= "" then p.note else T("a purchase")
                         vise.log(string.format("[leonida] link: %s paid %s to %s (%s), %s left", name, money(amount),
                             linkFrom(p), note, money(accounts[who] or 0)))
                         Grow.modName = linkFrom(p)
@@ -2811,7 +2836,7 @@ local function phoneApp() -- a function of its own: Luau allows 200 locals in on
         return function(_now: number)
             local who = whoAmI()
             local why = blocked(true)
-            if why == nil and (who == nil or NAMES[who] == nil) then why = "Not available for this character." end
+            if why == nil and (who == nil or NAMES[who] == nil) then why = T("Not available for this character.") end
             local moved, message = 0, nil
             if why == nil then why, moved, message = action.run(who :: string, amount) end
             if why then
@@ -2897,15 +2922,15 @@ local function phoneApp() -- a function of its own: Luau allows 200 locals in on
     local function gps(b: Bank, d: number)
         return function(now: number)
             if d <= b.range then
-                Phone.say("You are already there.")
+                Phone.say(T("You are already there."))
             elseif route and route.bank == b and waypointIsOurs(b) then
                 stopRoute()
-                Phone.say("GPS off.")
+                Phone.say(T("GPS off."))
             elseif startRoute(b, now, true) then
-                Phone.say("GPS set to " .. b.name .. ", " .. b.area .. ".")
+                Phone.say(T("GPS set to ") .. b.name .. ", " .. b.area .. ".")
                 vise.log("[leonida] phone app: waypoint set to " .. b.name .. ", " .. b.area)
             else
-                Phone.say("Couldn't set the GPS.", true)
+                Phone.say(T("Couldn't set the GPS."), true)
             end
         end
     end
@@ -2930,18 +2955,18 @@ local function phoneApp() -- a function of its own: Luau allows 200 locals in on
         local function bar(part: number, color: any) table.insert(p.items, { kind = "bar", part = math.clamp(part, 0, 1), color = color }) end
         if not ready then
             -- Grow.saveWhy: VISE has no story save to give on this port (or not yet)
-            p.message = (if Grow.saveWhy then "VISE can't read story saves on this version of your PC port, so your accounts can't be shown."
-                else "Your accounts couldn't be read from this save. Try loading it again.")
-                .. " Nothing was changed. This app closes by itself."
+            p.message = (if Grow.saveWhy then T("VISE can't read story saves on this version of your PC port, so your accounts can't be shown.")
+                else T("Your accounts couldn't be read from this save. Try loading it again."))
+                .. T(" Nothing was changed. This app closes by itself.")
             return
         end
-        if who == nil or NAMES[who] == nil then p.message = "Not available for this character." return end
+        if who == nil or NAMES[who] == nil then p.message = T("Not available for this character.") return end
         local name = NAMES[who]
         local other = otherOf(who)
         if other and accounts[other] == nil then other = nil end -- not played in this save yet
         local function amounts(action: Action, color: any)
             for _, a in action.amounts do
-                row(if a == ALL then "All" else money(a), nil, run(action, a), false, color)
+                row(if a == ALL then T("All") else money(a), nil, run(action, a), false, color)
             end
         end
         local function cash(bucket: number): string
@@ -2951,21 +2976,21 @@ local function phoneApp() -- a function of its own: Luau allows 200 locals in on
 
         if id == "home" then
             local donor = Grow.donor(who)
-            p.card = { name = name .. "'s bank account", amount = money(accounts[who] or 0), sub = donor.title }
-            head("MONEY")
-            row("Balances", nil, go("balances"), true)
+            p.card = { name = T("{1}'s bank account", name), amount = money(accounts[who] or 0), sub = donor.title }
+            head(T("MONEY"))
+            row(T("Balances"), nil, go("balances"), true)
             row("BuckMe", nil, go("buckme"), true, PURPLE)
-            if other then row("Send to " .. NAMES[other], nil, go("send"), true) end
-            row("History", nil, go("history"), true)
+            if other then row(T("Send to ") .. NAMES[other], nil, go("send"), true) end
+            row(T("History"), nil, go("history"), true)
             local new = Grow.unread(who)
-            row("Messages", if new > 0 then tostring(new) .. " new" else nil, openInbox, true, if new > 0 then PINK else nil)
-            head("GROW")
+            row(T("Messages"), if new > 0 then tostring(new) .. T(" new") else nil, openInbox, true, if new > 0 then PINK else nil)
+            head(T("GROW"))
             local l = Grow.loan(who)
-            row("Loan", if l then (if l.due > 0 then money(l.due) .. " overdue" else money(l.left) .. " left") else nil,
+            row(T("Loan"), if l then (if l.due > 0 then money(l.due) .. T(" overdue") else money(l.left) .. T(" left")) else nil,
                 go(if l then "loan" else "borrow"), true, PURPLE)
-            row("Donations", string.format("Title %d of %d", donor.level, donor.titles), go("donations"), true, PINK)
-            row("Interest", if INTEREST then "+" .. money(Grow.interest(who)) .. " at 23:30" else "Off", go("interest"), true, GREEN)
-            head("NEAREST OPEN BANK")
+            row(T("Donations"), string.format(T("Title %d of %d"), donor.level, donor.titles), go("donations"), true, PINK)
+            row(T("Interest"), if INTEREST then "+" .. money(Grow.interest(who)) .. T(" at 23:30") else T("Off"), go("interest"), true, GREEN)
+            head(T("NEAREST OPEN BANK"))
             local b, d = nil, 0
             local ped = me()
             if ped then
@@ -2974,106 +2999,106 @@ local function phoneApp() -- a function of its own: Luau allows 200 locals in on
             end
             if b then
                 row(b.name .. ", " .. b.area, distanceText(d), gps(b, d), false, PINK)
-                p.note = if route and route.bank == b and waypointIsOurs(b) then "GPS is on. Press %s to turn it off." else "Press %s on the bank to set the GPS."
+                p.note = if route and route.bank == b and waypointIsOurs(b) then T("GPS is on. Press %s to turn it off.") else T("Press %s on the bank to set the GPS.")
             else
-                line("None known yet", "")
+                line(T("None known yet"), "")
             end
         elseif id == "balances" then
-            p.title = "Balances"
-            head("BANK ACCOUNTS")
+            p.title = T("Balances")
+            head(T("BANK ACCOUNTS"))
             line(name, money(accounts[who] or 0))
             if other then line(NAMES[other], money(accounts[other] or 0)) end
-            head(string.upper(name) .. "'S POCKET")
-            line("Cash", cash(WALLET), GREEN)
-            head(string.upper(name) .. "'S BUCKME")
+            head(T("{1}'S POCKET", string.upper(name)))
+            line(T("Cash"), cash(WALLET), GREEN)
+            head(T("{1}'S BUCKME", string.upper(name)))
             line("BuckMe", cash(BANK), PURPLE)
-            line("Room left", money(math.max(0, buckmeRoom())))
+            line(T("Room left"), money(math.max(0, buckmeRoom())))
         elseif id == "buckme" then
             p.title = "BuckMe"
-            head("BALANCE")
-            line("Bank account", money(accounts[who] or 0))
+            head(T("BALANCE"))
+            line(T("Bank account"), money(accounts[who] or 0))
             line("BuckMe", cash(BANK), PURPLE)
-            line("Room left", money(math.max(0, buckmeRoom())))
-            head("MOVE MONEY")
-            row("Account to BuckMe", nil, go("to"), true)
-            row("BuckMe to account", nil, go("from"), true)
+            line(T("Room left"), money(math.max(0, buckmeRoom())))
+            head(T("MOVE MONEY"))
+            row(T("Account to BuckMe"), nil, go("to"), true)
+            row(T("BuckMe to account"), nil, go("from"), true)
         elseif id == "to" or id == "from" then
-            p.title = if id == "to" then "Account to BuckMe" else "BuckMe to account"
-            line("Bank account", money(accounts[who] or 0))
+            p.title = if id == "to" then T("Account to BuckMe") else T("BuckMe to account")
+            line(T("Bank account"), money(accounts[who] or 0))
             line("BuckMe", cash(BANK), PURPLE)
-            if id == "to" then line("Room left", money(math.max(0, buckmeRoom()))) end
-            head("AMOUNT")
+            if id == "to" then line(T("Room left"), money(math.max(0, buckmeRoom()))) end
+            head(T("AMOUNT"))
             amounts(if id == "to" then TO_BUCKME else FROM_BUCKME, PURPLE)
         elseif id == "send" then
             if other == nil then
-                p.message = "Not available yet."
+                p.message = T("Not available yet.")
                 return
             end
-            p.title = "Send to " .. NAMES[other]
+            p.title = T("Send to ") .. NAMES[other]
             line(name, money(accounts[who] or 0))
             line(NAMES[other], money(accounts[other] or 0))
-            head("AMOUNT")
+            head(T("AMOUNT"))
             amounts(SEND, PINK)
         elseif id == "sure" then
-            p.title = "Are you sure?"
+            p.title = T("Are you sure?")
             for _, words in arg.asks do text(words) end
-            row("No, go back", nil, function(_now: number) table.remove(trail) said = nil end)
-            row("Yes", nil, arg.yes, false, GREEN)
+            row(T("No, go back"), nil, function(_now: number) table.remove(trail) said = nil end)
+            row(T("Yes"), nil, arg.yes, false, GREEN)
         elseif id == "borrow" then
-            p.title = "New loan"
-            line("Bank account", money(accounts[who] or 0))
-            line("You can borrow up to", money(Grow.loanLimit(who)), PURPLE)
-            head("AMOUNT")
+            p.title = T("New loan")
+            line(T("Bank account"), money(accounts[who] or 0))
+            line(T("You can borrow up to"), money(Grow.loanLimit(who)), PURPLE)
+            head(T("AMOUNT"))
             local rows = Grow.loanRows(who)
             for _, a in rows do
                 row(money(a), string.format("%d x %s", Grow.DAYS, money(Grow.loanPart(a))), sure(Grow.BORROW, a), false, PURPLE)
             end
             if #rows == 0 then text(Grow.LOAN_NONE) end
-            head("TERMS")
-            line("Fee", string.format("%d%%", Grow.FEE * 100))
-            line("Installments", tostring(Grow.DAYS) .. ", daily at 23:30")
-            line("Biggest loan", money(Grow.LOAN_MAX), MUTED)
-            p.note = "More money in the account, bigger loans."
+            head(T("TERMS"))
+            line(T("Fee"), string.format("%d%%", Grow.FEE * 100))
+            line(T("Installments"), tostring(Grow.DAYS) .. T(", daily at 23:30"))
+            line(T("Biggest loan"), money(Grow.LOAN_MAX), MUTED)
+            p.note = T("More money in the account, bigger loans.")
         elseif id == "loan" then
             local l = Grow.loan(who)
-            p.title = "Loan"
+            p.title = T("Loan")
             if l == nil then
-                p.message = "No loan. You are free."
+                p.message = T("No loan. You are free.")
                 return
             end
             local all = Grow.loanPart(l.amount) * Grow.DAYS
-            p.card = { name = "Left to pay", amount = money(l.left), sub = "Borrowed " .. money(l.amount) }
+            p.card = { name = T("Left to pay"), amount = money(l.left), sub = T("Borrowed ") .. money(l.amount) }
             bar((all - l.left) / all, PURPLE)
-            line("Every day at 23:30", money(math.min(l.part, l.left)), PURPLE)
-            line("Payments left", tostring(math.ceil(l.left / l.part)))
-            line("Bank account", money(accounts[who] or 0))
-            if l.due > 0 then line("Overdue", money(l.due), PINK) end
-            head("PAY EARLY")
-            row("One installment", money(math.min(l.part, l.left)), sure(Grow.PAY_ONE, 1), false, PURPLE)
-            row("All of it", money(l.left), sure(Grow.PAY_OFF, 1), false, PURPLE)
-            p.note = if l.due > 0 then "No interest until the overdue part is paid." else "Paid from your bank account only."
+            line(T("Every day at 23:30"), money(math.min(l.part, l.left)), PURPLE)
+            line(T("Payments left"), tostring(math.ceil(l.left / l.part)))
+            line(T("Bank account"), money(accounts[who] or 0))
+            if l.due > 0 then line(T("Overdue"), money(l.due), PINK) end
+            head(T("PAY EARLY"))
+            row(T("One installment"), money(math.min(l.part, l.left)), sure(Grow.PAY_ONE, 1), false, PURPLE)
+            row(T("All of it"), money(l.left), sure(Grow.PAY_OFF, 1), false, PURPLE)
+            p.note = if l.due > 0 then T("No interest until the overdue part is paid.") else T("Paid from your bank account only.")
         elseif id == "donations" then
             local d = Grow.donor(who)
-            p.title = "Donations"
-            p.card = { name = "Your title", amount = d.title, small = true, sub = string.format("Title %d of %d", d.level, d.titles) }
-            head("GIVE")
-            row("Choose a charity", "24 charities", go("charities", 1), true, PINK)
-            head("NEXT TITLE")
+            p.title = T("Donations")
+            p.card = { name = T("Your title"), amount = d.title, small = true, sub = string.format(T("Title %d of %d"), d.level, d.titles) }
+            head(T("GIVE"))
+            row(T("Choose a charity"), T("24 charities"), go("charities", 1), true, PINK)
+            head(T("NEXT TITLE"))
             if d.nextAt then
                 line(d.nextTitle, "", PINK)
-                line("Still to give", money(d.nextAt - d.total), PINK)
+                line(T("Still to give"), money(d.nextAt - d.total), PINK)
                 bar((d.total - d.from) / (d.nextAt - d.from), PINK)
-                line("Rate now", Grow.percent(d.rate), GREEN)
-                line("Rate then", Grow.percent(d.nextRate), GREEN)
+                line(T("Rate now"), Grow.percent(d.rate), GREEN)
+                line(T("Rate then"), Grow.percent(d.nextRate), GREEN)
             else
-                line("None. You are at the top.", "")
-                line("Rate now", Grow.percent(d.rate), GREEN)
+                line(T("None. You are at the top."), "")
+                line(T("Rate now"), Grow.percent(d.rate), GREEN)
             end
-            head("DONATED IN TOTAL")
-            line("All charities", money(d.total))
+            head(T("DONATED IN TOTAL"))
+            line(T("All charities"), money(d.total))
         elseif id == "charities" then
-            p.title = "Choose a charity"
-            line("Bank account", money(accounts[who] or 0))
+            p.title = T("Choose a charity")
+            line(T("Bank account"), money(accounts[who] or 0))
             local list = Grow.LISTS[arg]
             head(string.upper(list[1]))
             for n = list[2], list[3] do
@@ -3081,52 +3106,52 @@ local function phoneApp() -- a function of its own: Luau allows 200 locals in on
                 row(c.name, Grow.short(c.price), sure(Grow.GIVE[arg], n), false, PINK)
             end
             if arg == 1 then
-                head("MORE")
-                row(Grow.LISTS[2][1], "$100K to $750K", go("charities", 2), true)
-                row(Grow.LISTS[3][1], "$1M to $10M", go("charities", 3), true)
+                head(T("MORE"))
+                row(Grow.LISTS[2][1], T("$100K to $750K"), go("charities", 2), true)
+                row(Grow.LISTS[3][1], T("$1M to $10M"), go("charities", 3), true)
             end
         elseif id == "interest" then
             local d, e, l = Grow.donor(who), Grow.earned(who), Grow.loan(who)
-            p.title = "Interest"
-            head("YOUR RATE")
+            p.title = T("Interest")
+            head(T("YOUR RATE"))
             if INTEREST then
-                line("Every game day", Grow.percent(d.rate), GREEN)
-                line("From your title", "+" .. Grow.percent(d.rate - Grow.donor("").rate), PINK)
-                line("Above " .. Grow.short(Grow.FULL_UP_TO), Grow.percent(d.rate - Grow.ABOVE_CUT), MUTED)
-                line("Next payout", "+" .. money(Grow.interest(who)), GREEN)
-                line("Paid at", "23:30")
+                line(T("Every game day"), Grow.percent(d.rate), GREEN)
+                line(T("From your title"), "+" .. Grow.percent(d.rate - Grow.donor("").rate), PINK)
+                line(T("Above ") .. Grow.short(Grow.FULL_UP_TO), Grow.percent(d.rate - Grow.ABOVE_CUT), MUTED)
+                line(T("Next payout"), "+" .. money(Grow.interest(who)), GREEN)
+                line(T("Paid at"), "23:30")
             else
-                line("Switched off in the settings", "")
+                line(T("Switched off in the settings"), "")
             end
-            head("EARNED SO FAR")
-            line("Last payout", "+" .. money(e.last), GREEN)
-            line("In total", "+" .. money(e.total), GREEN)
-            p.note = if l and l.due > 0 then "No interest while a loan payment is overdue." else "Donate to raise your rate."
+            head(T("EARNED SO FAR"))
+            line(T("Last payout"), "+" .. money(e.last), GREEN)
+            line(T("In total"), "+" .. money(e.total), GREEN)
+            p.note = if l and l.due > 0 then T("No interest while a loan payment is overdue.") else T("Donate to raise your rate.")
         elseif id == "messages" then
-            p.title = "Messages"
+            p.title = T("Messages")
             local inbox = Grow.inbox(who)
-            if #inbox == 0 then p.message = "No messages yet. Nobody needs your money." end
+            if #inbox == 0 then p.message = T("No messages yet. Nobody needs your money.") end
             if inboxFrom >= #inbox then inboxFrom = 0 end
             for i = inboxFrom + 1, math.min(#inbox, inboxFrom + INBOX_ROWS) do
                 local m = inbox[i]
                 local new = m.new or arg.new[m.text] == true
-                row(m.short, if new then "New" else m.age, go("message", m), true, if new then PINK else nil)
+                row(m.short, if new then T("New") else m.age, go("message", m), true, if new then PINK else nil)
             end
             if #inbox > INBOX_ROWS then
                 p.turn = function() inboxFrom = if inboxFrom == 0 then INBOX_ROWS else 0 end
-                p.turnText = if inboxFrom == 0 then "< >  Older" else "< >  Newer"
+                p.turnText = if inboxFrom == 0 then T("< >  Older") else T("< >  Newer")
             end
         elseif id == "message" then
-            p.title = "Message"
+            p.title = T("Message")
             head(string.upper(arg.from))
             text(arg.text)
             line(arg.age, "", MUTED)
         elseif id == "history" then
             if shownWho == nil or accounts[shownWho] == nil then shownWho = who end
-            p.title = "History"
-            head(string.upper(NAMES[shownWho :: string] or "") .. "'S LAST TRANSACTIONS")
+            p.title = T("History")
+            head(T("{1}'S LAST TRANSACTIONS", string.upper(NAMES[shownWho :: string] or "")))
             local past = historyLines(shownWho :: string, HISTORY_ROWS)
-            if #past == 0 then line("No transactions yet", "") end
+            if #past == 0 then line(T("No transactions yet"), "") end
             for _, text in past do
                 local what, amount = text:match("^(.-) ([+-]%$.*)$")
                 line(what or text, amount or "", if amount and amount:sub(1, 1) == "+" then GREEN else PINK)
@@ -3208,12 +3233,12 @@ local function phoneApp() -- a function of its own: Luau allows 200 locals in on
         if said then
             D.text(said.text, left, h - 138, { size = 25, color = if said.isError then PINK else GREEN, wrap = right - left })
         end
-        local backText = nameOf("back") .. "  Back"
-        D.text(if #p.picks > 0 then nameOf("pick") .. "  Select     " .. backText else backText, left, h - 56, { size = 22, color = MUTED })
+        local backText = nameOf("back") .. T("  Back")
+        D.text(if #p.picks > 0 then nameOf("pick") .. T("  Select     ") .. backText else backText, left, h - 56, { size = 22, color = MUTED })
         if p.id == "home" then
             D.text("v" .. VERSION .. " by Wnonymoux", left, h - 28, { size = 13, color = { 196, 182, 206, 0.8 } })
         end
-        if p.turn then D.text(p.turnText or "< >  Switch", right, h - 56, { size = 22, color = MUTED, align = "right" }) end
+        if p.turn then D.text(p.turnText or T("< >  Switch"), right, h - 56, { size = 22, color = MUTED, align = "right" }) end
     end
 
     local function render(now: number, dt: number)
@@ -3324,7 +3349,7 @@ local function phoneApp() -- a function of its own: Luau allows 200 locals in on
         if ok then return end
         if Phone.shown then
             Phone.close(tostring(why))
-            showHint("The phone app closed: it couldn't use the phone's screen. Your accounts are fine.")
+            showHint(T("The phone app closed: it couldn't use the phone's screen. Your accounts are fine."))
         elseif not saidWhy then
             saidWhy = true
             log(tostring(why))
@@ -3364,6 +3389,22 @@ if type(vise.on_unload) == "function" then
 end
 
 vise.on_tick(function(_dt: number)
+    if Locale.refresh(vise.time.clock()) then
+        if UI then pcall(Locale.prepareGlyphs, UI.draw) end
+        Grow.refreshLabels()
+        Grow.BORROW.empty = Grow.LOAN_NONE
+        for i, list in Grow.LISTS do Grow.GIVE[i].text = string.upper(list[1]) end
+        MSG_UNREADABLE = T("Couldn't read your balance. Nothing moved.")
+        MSG_REFUSED = T("The game didn't accept the transaction. Nothing moved.")
+        MSG_SAVE = T("Couldn't write to your save. Nothing moved.")
+        MSG_BUCKME_EMPTY = T("Your BuckMe is empty. Deposit some cash at an ATM first.")
+        MSG_BUCKME_NOTHING = T("Your BuckMe is empty. Nothing to move.")
+        MSG_BUCKME_LAST = T("Only $1 is left in BuckMe. It has to stay there.")
+        MSG_DEBIT_WAIT = T("One moment, BuckMe is still busy with the last transfer.")
+        INTRO = T("Open the bank app on your phone, or walk up to any bank teller.")
+        if menu then closeMenu() end
+        dropPrompt()
+    end
     local gen, payload, err = vise.gameui.save_get(SAVE_NAME)
     if type(gen) == "number" and gen ~= generation then
         generation = gen

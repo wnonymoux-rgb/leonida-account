@@ -83,10 +83,16 @@ The game limits how much money you can hold: $20,000 in your pocket, and a BuckM
 - **VISE 0.9.8 or newer,** with its `scripts\lib` files (`prompt_helpers`, `ui_kit`, `game_ui`). These come with VISE. Older versions may load the mod, but without the phone notification, the red dot and the safer BUCKME TO ACCOUNT.
 - **Optional: Vice Living 1.13 or newer** for the Vice Living link.
 
+## Language
+
+The script checks the game language once a second during gameplay, including after a save loads. Reopen the teller menu if it closes during a language change. English is the fallback. Translation drafts cover Brazilian and European Portuguese, European and Latin American Spanish, French, German, Italian, Polish, Russian, Japanese, Korean, and Simplified and Traditional Chinese. Leonida Exchange is optional.
+
+For contributors, the English text is the lookup key in each `scripts/lib/leonida_lang_*.luau` file. Keep numbered fields such as `{1}` and `{2}` with the right values when changing word order. Preserve printf fields in order. Run `python tests/localization.py` with the Luau CLI on PATH. Please also check glyphs, wrapping, teller labels and notifications in game.
+
 ## Install
 
 1. Copy `scripts\leonida_account.luau` into your game's `scripts` folder.
-2. Copy `scripts\lib\leonida_list_menu.luau` into your game's `scripts\lib` folder.
+2. Copy all the `leonida_*.luau` files from `scripts\lib` into your game's `scripts\lib` folder. Keep the VISE libraries already there.
 3. Copy the `scripts\leonida_account` folder (the pictures for the map signs, the map row and the phone app) into your game's `scripts` folder.
 4. Start the game. Your `vise.log` should show `[leonida] Leonida Account 1.1.1 loaded`.
 5. Walk up to a bank teller, or open the app on your phone.
