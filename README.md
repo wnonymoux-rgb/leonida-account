@@ -1,4 +1,4 @@
-# Leonida Account 1.1.1
+# Leonida Account 1.1.2
 
 ![Leonida Account: bank accounts for Jason and Lucia](images/01-cover.png)
 
@@ -6,7 +6,7 @@
 
 | | |
 |---|---|
-| **Version** | 1.1.1 |
+| **Version** | 1.1.2 |
 | **Game** | GTA VI 1.0.2.1, offline story mode |
 | **Tested on** | Vodka Continued 1.1.3 to 1.1.5 (Legacy), VISE 1.2.1 to 1.2.5, Vice Living 1.25 to 1.28, Xbox controller |
 | **Needs** | VISE 0.9.8 or newer, with its `scripts\lib` files |
@@ -65,7 +65,7 @@ The game limits how much money you can hold: $20,000 in your pocket, and a BuckM
 - **Vice Living:** 1.21 to 1.28 (with its `ViceLivingLink.asi`).
 - **Story:** chapter 1 (before BuckMe opens) and chapter 2, as Jason and Lucia, at several banks.
 - **Controls:** keyboard and Xbox controller.
-- **Not tested in the game yet:** what is new in 1.1.1 (so far checked with offline tests only), OPTIONAL BUCKME, native ports, chapters 3 and 4 and the higher BuckMe limits they unlock, START FRESH, and paying a loan early.
+- **Not tested in the game yet:** what is new in 1.1.1 and 1.1.2 (so far checked with offline tests only), OPTIONAL BUCKME, native ports, chapters 3 and 4 and the higher BuckMe limits they unlock, START FRESH, and paying a loan early.
 
 ## Which ports does it work on?
 
@@ -88,7 +88,7 @@ The game limits how much money you can hold: $20,000 in your pocket, and a BuckM
 1. Copy `scripts\leonida_account.luau` into your game's `scripts` folder.
 2. Copy `scripts\lib\leonida_list_menu.luau` into your game's `scripts\lib` folder.
 3. Copy the `scripts\leonida_account` folder (the pictures for the map signs, the map row and the phone app) into your game's `scripts` folder.
-4. Start the game. Your `vise.log` should show `[leonida] Leonida Account 1.1.1 loaded`.
+4. Start the game. Your `vise.log` should show `[leonida] Leonida Account 1.1.2 loaded`.
 5. Walk up to a bank teller, or open the app on your phone.
 
 Updating: copy the whole `scripts` folder over the old one. Your balances stay. If Vice Living's installer had added its link block to your old `leonida_account.luau`, the new file replaces it: since 0.4.0 the mod answers Vice Living by itself, and Vice Living's installer leaves it alone.
@@ -158,6 +158,9 @@ Works with Vice Living 1.13 or newer (see *With Vice Living*), but doesn't need 
 - Menus look mixed up after switching: set `MENU_SWITCH_DELAY = 0.25` (or `0.4`).
 
 ## Changes
+
+### 1.1.2
+- Fix: **large transfers from your account to BuckMe** could leave money in BuckMe that the game wouldn't spend. The transfer now goes through the game's own BuckMe payment, and only counts once BuckMe has really gone up. If the money doesn't arrive within a few seconds, it goes back to your account.
 
 ### 1.1.1
 - Fix: a dead teller no longer shows the [F] BANK ACCOUNT prompt, and the bank closes if the teller dies while you are using it.

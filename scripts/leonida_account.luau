@@ -1,5 +1,5 @@
 --!strict
--- Leonida Account v1.1.1 - banking at the bank teller's counter.
+-- Leonida Account v1.1.2 - banking at the bank teller's counter.
 -- Jason and Lucia each have their own account; balances live inside the story save.
 -- Walk up to a bank teller and the game's own prompt shows: [F] BANK ACCOUNT.
 -- Pressing it opens the game's list menu; a panel under your money (top right) shows
@@ -32,7 +32,7 @@ local TELLER_RANGE = 2.6     -- metres to the teller (behind the counter)
 local PROMPT_HEIGHT = -0.2
 local NOTICE_SECONDS = 3     -- seconds a result or error stays on the panel
 local HISTORY_ROWS = 10      -- transactions shown in the HISTORY list
-local VERSION = "1.1.1"
+local VERSION = "1.1.2"
 local ACCENT_CASH = { 126, 240, 176, 1 }   -- panel stripe in the cash lists (r, g, b, a)
 local ACCENT = { 255, 210, 77, 1 }           -- panel stripe everywhere else: the icon's gold
 local ACCENT_BUCKME = { 200, 160, 255, 1 } -- ... and in the BuckMe lists
@@ -263,9 +263,8 @@ end
 
 -- BuckMe room from the game (VISE 0.9.1 and newer): the game says how much more BuckMe
 -- holds, so no limit has to be guessed. With an older VISE (or if the game refuses it)
--- the mod uses its own limit (BUCKME LIMIT) instead. The money itself is booked like cash
--- (and checked): the game's own BuckMe payment (VISE::_BANK_CREDIT) can report success and
--- then hold the money back (0.4.4 lost money that way), so the mod doesn't use it.
+-- the mod uses its own limit (BUCKME LIMIT) instead. How the money itself goes to BuckMe:
+-- see "Grow.toBuckMe".
 local bankNative = true -- false once VISE says it doesn't have it (until the game restarts)
 local function bankNativeCall(name: string, sig: string, ...: any): number?
     if not bankNative then return nil end
@@ -582,7 +581,7 @@ local MSG_DEBIT_WAIT = "One moment, BuckMe is still busy with the last transfer.
 local debitDone: ((who: string, text: string, isError: boolean) -> ())? = nil -- shows the result
 
 local function fromBuckMe(who: string, amount: number): (string?, number, ...string)
-    if debit then return MSG_DEBIT_WAIT, 0 end
+    if debit or Grow.credit then return MSG_DEBIT_WAIT, 0 end
     if not debitNative then return deposit(who, BANK, amount) end
     local have = balance(BANK)
     if have == nil then return MSG_UNREADABLE, 0 end
@@ -710,6 +709,85 @@ local function withdraw(who: string, bucket: number, amount: number, room: numbe
     addHistory(who, if bucket == WALLET then "W" else "B", given)
     Grow.takenOut(who, bucket, given)
     return nil, given
+end
+
+-- From the account to BuckMe. The game keeps BuckMe in up to four boxes, each with a limit of its
+-- own. VISE::_ADD_CASH puts everything in the last box, whatever fits there, and the game seems to
+-- refuse payments from a box that is too full. The game's own payment (VISE::_BANK_CREDIT) spreads
+-- it over the boxes. It can report success and then hold the money back (0.4.4 lost money that
+-- way), so its answer is never trusted: the transfer only counts once BuckMe has really gone up
+-- (see Grow.creditTick). If it doesn't, the money goes back on the account, and until the next
+-- save load transfers go the old way (withdraw).
+Grow.creditNative = true
+Grow.CREDIT_WAIT = 3     -- seconds BuckMe normally has to go up
+
+Grow.credit = nil        -- the open transfer: who, amount, before, waited, last
+function Grow.toBuckMe(who: string, amount: number, room: number): (string?, number, ...string)
+    if debit or Grow.credit then return MSG_DEBIT_WAIT, 0 end
+    if not Grow.creditNative then return withdraw(who, BANK, amount, room) end
+    local old = accounts[who] or 0
+    if old <= 0 then return "Your account is empty.", 0 end
+    local have = balance(BANK)
+    if have == nil then return MSG_UNREADABLE, 0 end
+    if have <= 0 then return MSG_BUCKME_EMPTY, 0 end
+    amount = math.min(amount, old, room)
+    if amount <= 0 then return "BuckMe limit reached.", 0 end
+    accounts[who] = old - amount
+    if not save() then
+        accounts[who] = old
+        return MSG_SAVE, 0
+    end
+    local ok, took = pcall(N.call, "VISE::_BANK_CREDIT", "i64->i64", amount)
+    local booked = if ok and type(took) == "number" then math.clamp(took, 0, amount) else 0
+    if booked < amount then
+        -- what the game didn't take goes back at once
+        accounts[who] = old - booked
+        saveOrRetry("to BuckMe short by " .. tostring(amount - booked))
+    end
+    if booked == 0 then
+        Grow.creditNative = false
+        vise.log(string.format("[leonida] the game's BuckMe payment was refused (asked %d, answer %s, BuckMe %d), the old way from now on",
+            amount, tostring(took), have))
+        if not ok then return withdraw(who, BANK, amount, room) end -- older VISE: nothing was asked of the game
+        -- Not tried the old way in the same press, in case the game is only slow.
+        return "The game didn't accept it. Nothing moved, please try again.", 0
+    end
+    Grow.credit = { who = who, amount = booked, before = have, waited = 0, last = vise.time.clock() }
+    return nil, 0, "Moving " .. money(booked) .. " to BuckMe..."
+end
+
+-- Every tick while a transfer to BuckMe is open.
+function Grow.creditTick(now: number)
+    local c = Grow.credit
+    if c == nil or not ready then return end
+    local step = math.clamp(now - c.last, 0, 1)
+    c.last = now
+    -- BuckMe is the played character's: only look (and count time) while it is the same one
+    if whoAmI() ~= c.who then return end
+    c.waited += step
+    local have = balance(BANK)
+    local done = debitDone
+    if have and have - c.before >= c.amount then
+        Grow.credit = nil
+        for _, w in watches do
+            if w.bucket == BANK then w.base += c.amount end
+        end
+        vise.log(string.format("[leonida] withdrew %s to BuckMe (game transaction, booked after %.2f s), account %s",
+            money(c.amount), c.waited, money(accounts[c.who] or 0)))
+        addHistory(c.who, "B", c.amount)
+        Grow.takenOut(c.who, BANK, c.amount)
+        if done then done(c.who, "Moved " .. money(c.amount) .. " to BuckMe.", false) end
+    elseif c.waited >= Grow.CREDIT_WAIT then
+        Grow.credit = nil
+        Grow.creditNative = false
+        accounts[c.who] = (accounts[c.who] or 0) + c.amount
+        saveOrRetry("BuckMe payment back " .. tostring(c.amount))
+        table.insert(watches, { who = c.who, bucket = BANK, amount = c.amount, base = have or c.before,
+            untilAt = now + WATCH_SECONDS })
+        vise.log(string.format("[leonida] WARNING BuckMe didn't go up by %d (before %d, now %s): back on the account, still watching, the old way from now on",
+            c.amount, c.before, tostring(have)))
+        if done then done(c.who, "The game didn't move the money. It is back in your account.", true) end
+    end
 end
 
 -- Between Jason's and Lucia's accounts: only the save changes, nothing in the game.
@@ -1257,7 +1335,7 @@ local function growPart() -- a function of its own: Luau allows 200 locals in on
     -------------------------------- a clean start
     -- Empties everything the mod keeps in this save.
     function Grow.startFresh(who: string): (string?, number, ...string)
-        if debit or #lateChecks > 0 then return "One moment, a transfer is still being checked.", 0 end
+        if debit or Grow.credit or #lateChecks > 0 then return "One moment, a transfer is still being checked.", 0 end
         local before = encode()
         local date, count = lastDate, dayCount
         table.clear(accounts) table.clear(history) table.clear(news)
@@ -1374,7 +1452,7 @@ local WITHDRAW_CASH: Action = { text = "ACCOUNT TO CASH", done = "Withdrew %s.",
 local FROM_BUCKME: Action = { text = "BUCKME TO ACCOUNT", done = "Moved %s from BuckMe.", amounts = AMOUNTS_BUCKME, accent = "buckme", run = function(who, a)
     return fromBuckMe(who, amountOf(a)) end }
 local TO_BUCKME: Action = { text = "ACCOUNT TO BUCKME", done = "Moved %s to BuckMe.", amounts = AMOUNTS_BUCKME, accent = "buckme", showsLimit = true, showsRoom = true, run = function(who, a)
-    return withdraw(who, BANK, amountOf(a), buckmeRoom()) end }
+    return Grow.toBuckMe(who, amountOf(a), buckmeRoom()) end }
 local SEND: Action = { text = "SEND", done = "Sent %s.", amounts = AMOUNTS_SEND,
     label = function(who) return "SEND TO " .. string.upper(NAMES[otherOf(who) or ""] or "?") end,
     doneFor = function(who) return "Sent %s to " .. (NAMES[otherOf(who) or ""] or "?") .. "." end,
@@ -1409,7 +1487,7 @@ local FILL_BUCKME: Action = { text = "FILL BUCKME", done = "Moved %s to BuckMe."
         return math.min(accounts[who] or 0, buckmeRoom())
     end,
     showsLimit = true, showsRoom = true,
-    run = function(who, _a) return withdraw(who, BANK, amountOf(ALL), buckmeRoom()) end }
+    run = function(who, _a) return Grow.toBuckMe(who, amountOf(ALL), buckmeRoom()) end }
 
 -- Everything in the pocket goes to the account, except the amount picked.
 local KEEP_IN_POCKET: Action = { text = "KEEP IN POCKET", done = "Deposited %s.", amounts = { 500, 1000, 2500, 5000, 10000 }, accent = "cash",
@@ -3382,6 +3460,8 @@ vise.on_tick(function(_dt: number)
         table.clear(watches)
         debit = nil -- the loaded save has the BuckMe and the account from before it
         debitNative = true -- a load puts BuckMe's books right again
+        Grow.credit = nil
+        Grow.creditNative = true
         if menu then closeMenu() end
         Phone.close("another save")
         table.clear(Phone.dots)
@@ -3412,6 +3492,7 @@ vise.on_tick(function(_dt: number)
     linkTick()
     checkLatePayments()
     debitTick(vise.time.clock())
+    Grow.creditTick(vise.time.clock())
     if pendingNotice then
         local text = pendingNotice
         pendingNotice = nil
